@@ -52,6 +52,8 @@ class ApiContext:
     session_ttl: timedelta = timedelta(hours=12)
     login_ttl: timedelta = timedelta(minutes=10)
     idp_label: str = "your identity provider"
+    #: 02 §1: the operating mode (``shadow``, ``assisted``, ``standard``), shown in the rail.
+    mode: str | None = None
     #: ADR-0015 (WP-O3b): the system graph under review; ``None`` in tests that don't need it.
     graph_review: Callable[[], GraphReview] | None = None
     request_review: Callable[[], RequestReview] | None = None

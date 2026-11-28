@@ -126,6 +126,7 @@ def _render(  # noqa: PLR0913 — the shared template context
         waiting=ctx.queries().waiting() if user is not None else None,
         now_ts=int(ctx.clock.now().timestamp()),
         idp_label=ctx.idp_label,
+        mode=ctx.mode,
         error=error,
         **values,
     )
