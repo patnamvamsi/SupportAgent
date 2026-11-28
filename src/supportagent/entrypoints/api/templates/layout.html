@@ -42,6 +42,7 @@
     <div class="who">
       <strong>{{ user.name }}</strong>
       <span class="mode">{{ user.roles | join(", ") or "no role" }}</span>
+      {% if mode %}<span class="op-mode {{ mode }}"{% if mode == "shadow" %} title="Shadow mode: it records what it would have done and never writes to the ticket system until it is promoted."{% endif %}>{{ mode }} mode</span>{% endif %}
       <form class="signout" method="post" action="/ui/logout">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit">Sign out</button>

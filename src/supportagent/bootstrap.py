@@ -3487,6 +3487,7 @@ def api_context_for(  # noqa: PLR0913 — every port the API needs, injectable f
     config_marker: str,
     proposal_ttl: timedelta = timedelta(hours=24),
     idp_label: str = "your identity provider",
+    mode: str | None = None,
     webhook_sources: Mapping[str, WebhookSource] | None = None,
     promotion_gate: PromotionGate | None = None,
     semantics: TicketSemantics | None = None,
@@ -3653,6 +3654,7 @@ def api_context_for(  # noqa: PLR0913 — every port the API needs, injectable f
         config_marker=config_marker,
         clock=clock,
         idp_label=idp_label,
+        mode=mode,
     )
 
 
@@ -3689,6 +3691,7 @@ def build_api_context(
         config_marker=config_marker(config),
         proposal_ttl=timedelta(hours=config.proposals.ttl_hours),
         idp_label=urlparse(config.identity.oidc_issuer).hostname or "your identity provider",
+        mode=config.mode,
         webhook_sources=_webhook_sources(config),
         semantics=ticket_semantics(config),
         promotion_gate=_promotion_gate(config),

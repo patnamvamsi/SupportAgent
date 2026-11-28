@@ -221,3 +221,14 @@ def test_open_cases_reach_the_rail_the_graph_and_the_system_panel(
         ("case_2", "service:feed", 1, 2),
         ("case_1", "service:feed", 0, 0),
     ], "open cases only, most severe first"
+
+
+def test_the_rail_says_which_mode_the_instance_runs_in(
+    db: Any, clock: Any, ids: Any, master_key: bytes
+) -> None:
+    oidc = FakeOIDC()
+    http = make_client(db, clock, ids, master_key, oidc, mode="shadow")
+    login(http, oidc, ADA)
+    page = http.get("/ui/cases").text
+    assert '<span class="op-mode shadow"' in page and "shadow mode</span>" in page
+    assert "never writes to the ticket system" in page, "what shadow means, on hover"
