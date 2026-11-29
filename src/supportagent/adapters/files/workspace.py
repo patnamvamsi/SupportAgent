@@ -8,6 +8,7 @@
       sources/confluence/<SPACE>/<page_id>.md   front matter + Markdown
       sources/servicenow/{incidents,problems,changes}.yaml, cmdb.yaml
       sources/git/<repo>/<path>
+      commits.json                      WP-216: the commit each repository was read at
       sources/live/discovery.yaml       filled once access is granted (WP-O5)
 
 Everything written here is already redacted by the caller. Repository keys
@@ -27,6 +28,8 @@ from supportagent.domain.errors import ConfigError
 from supportagent.domain.onboarding import IngestedPage
 
 _STATE = "ingest.json"
+#: WP-216: ``<repo>`` or ``<repo>/<checkout dir>`` -> the commit its files were read at.
+COMMITS = "commits.json"
 _EMPTY_HISTORY = {
     "incidents": "[]",
     "problems": "[]",
@@ -107,7 +110,22 @@ class Workspace:
             body = "---\n" + dump_yaml(front) + "---\n"
             (folder / f"{page.page_id}.md").write_text(body + page.markdown, encoding="utf-8")
 
-    def replace_repos(self, repos: Sequence[str], files: Mapping[str, str]) -> None:
+    def replace_repos(
+        self,
+        repos: Sequence[str],
+        files: Mapping[str, str],
+        commits: Mapping[str, str] | None = None,
+    ) -> None:
+        """Each repository's files, replacing what was read before, and the commits read."""
+        known = {
+            k: v
+            for k, v in self.commits().items()
+            if not any(k == r or k.startswith(r + "/") for r in repos)
+        }
+        known.update(commits or {})
+        (self.root / COMMITS).write_text(
+            json.dumps(known, indent=2, sort_keys=True) + "\n", "utf-8"
+        )
         git = self.sources / "git"
         for repo in repos:
             target = git / _safe(repo)
@@ -118,6 +136,18 @@ class Workspace:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
 
+    def commits(self) -> dict[str, str]:
+        """WP-216: the commit each repository (or checkout inside one) was read at."""
+        return read_commits(self.root)
+
+
+def read_commits(root: Path) -> dict[str, str]:
+    path = root / COMMITS
+    if not path.is_file():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
 
 def _safe(key: str) -> Path:
     rel = PurePosixPath(key)
@@ -126,4 +156,4 @@ def _safe(key: str) -> Path:
     return Path(*rel.parts)
 
 
-__all__ = ["Workspace"]
+__all__ = ["COMMITS", "Workspace", "read_commits"]

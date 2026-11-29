@@ -68,7 +68,12 @@ class _Workspace(Protocol):
         self, name: str, rows: Sequence[Mapping[str, object]] | Mapping[str, object]
     ) -> None: ...
     def replace_space(self, space: str, pages: Sequence[IngestedPage]) -> None: ...
-    def replace_repos(self, repos: Sequence[str], files: Mapping[str, str]) -> None: ...
+    def replace_repos(
+        self,
+        repos: Sequence[str],
+        files: Mapping[str, str],
+        commits: Mapping[str, str] | None = None,
+    ) -> None: ...
 
 
 #: How long a source read stays current, by kind.
@@ -246,7 +251,7 @@ class IngestService:
             max_file_bytes=manifest.budget.max_file_bytes,
         )
         files = {k: self._redact(v) for k, v in found.files.items()}
-        self._ws.replace_repos(found.repos, files)
+        self._ws.replace_repos(found.repos, files, found.commits)
         unreadable = sorted(k for k, why in found.skipped.items() if why.startswith("unreadable"))
         notes = [f"unreadable: {', '.join(unreadable[:5])}"] if unreadable else []
         notes += [f"skipped {k}: {why}" for k, why in sorted(found.skipped.items())][:10]
