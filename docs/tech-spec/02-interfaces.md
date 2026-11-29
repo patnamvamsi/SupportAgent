@@ -147,22 +147,25 @@ FastAPI, JSON in and out, versioned by path. Every non-GET request requires an a
 
 ---
 
-## 3. Admin UI (HTMX, server-rendered)
+## 3. Admin UI (server-rendered, ADR-0025)
 
 | Page | Path | Release | Content |
 |---|---|---|---|
 | Login | `/ui/login` | v0.0 | "Sign in with <IdP>" |
 | First-run setup | `/ui/setup` | v0.0 | Default T1 grants per catalog service; one approve button; shows `doctor` status |
+| System | `/ui/system` | ADR-0025 | The learned graph as a 3D explorer: one icon per kind (service, screen, job, database, table, topic, runtime, external); select a node to fly to it, unfold its connections and open its file in the side panel; open cases ringed in red with the agent's hop in violet; filter by kind (legend toggles), status, open cases, relation and technology, kept in the URL. The side panel opens on the most pressing open case. Below: every component as a card and the flat SVG graph, which also serve browsers without WebGL |
+| Graph data | `/ui/system/graph.json` | ADR-0025 | The explorer's data: nodes, edges and open-case paths; session and view permission required (401/403) |
+| Cases queue | `/ui/cases` | v0.0 | Open and recent cases with severity, classification and decision; `J`/`K` move through the queue, and the order carries into the case pages |
 | Approvals queue | `/ui/approvals` | v0.0 | Pending proposals sorted by severity then age; each row: kind, target, case, age, TTL countdown |
 | Proposal detail | `/ui/proposals/{id}` | v0.0 | Exact payload (rendered + raw JSON), payload_hash prefix, evidence links, approve / reject (reason textarea) |
-| Case view | `/ui/cases/{id}` | v0.0 | Decision and reason, LLM suggestion when safe-defaulted, proposals, sends, timeline from events |
+| Case view | `/ui/cases/{id}` | v0.0, ADR-0025 | How the agent decided: triage's gates in ARCH §4 order, each passed, stopped or not reached, with the reason. The chain of custody: alert, triage, RCA exhibits (held, did not hold, did not run), claims tagged with the exhibits they cite, proposals, comms, sends. The trace replay with per-step timing, kind filters and expandable payloads. An alert case's outcome form (ADR-0024) |
 | Grants | `/ui/grants` | v0.0 | Requested / approved / revoked |
 | Users | `/ui/users` | v0.1 | Users, roles and role scopes; assign / remove (admin, WP-103) |
 | Trace | `/ui/trace` | ADR-0021 | Pick a reviewed flow and an id; the trace runs as the signed-in user (`trace` permission: analyst and up) and shows the timeline, the verdict and the checked answer. The timeline shows no log lines. The answer and its facts show personal data as the logs have it: the model saw placeholders (`<PERSON_1>`), mapped back for the reader at render time and never stored. A refusal (unknown flow, an id the flow doesn't accept, a records flow not enabled) shows on the form |
 | Stats | `/ui/stats` | v0.0 | Shadow counterfactual; v0.1 adds approval-fatigue and promotion-gate panels |
 | Owner drafts | case view panel | v0.1 | Cadence drafts under `human_owned` |
 
-Rules: no JavaScript beyond HTMX; every form posts with CSRF; the payload shown on the approve form is the one whose hash is submitted, so the approver approves exactly what they saw.
+Rules: JavaScript only from `/static` (same-origin, vendored, CSP `script-src 'self'; style-src 'self'`), and never on the path of a decision: every form posts with CSRF and works without it; the payload shown on the approve form is the one whose hash is submitted, so the approver approves exactly what they saw.
 
 ---
 
