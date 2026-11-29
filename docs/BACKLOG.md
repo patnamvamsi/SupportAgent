@@ -8,6 +8,7 @@ Known gaps, deferred deliverables and follow-ups found while reviewing the merge
 
 | ID | P | Item | From | Pick up in |
 |---|---|---|---|---|
+| BL-057 | P3 | **Verify and roll back on its own** (long-term; maintainer 2026-11-29: keep on the pathway, don't start soon). The bar a skeptical SRE sets before an agent touches prod: prove the cause (deploy, log lines, the metric that moved), fix with scoped permissions, verify recovery and roll back if the fix didn't work, never cause a second incident. Today the first two are covered by design (cited exhibits and entailment; DB-enforced approvals, credentials proven to their scope) and the agent writes nothing to prod. Open: WP-218's per-step verification check and declared revert; then a revert that runs on a failed check under the same approval as the fix (approve fix + revert together), which goes past ADR-0022 §6's "never on its own judgement" and needs its own ADR; blast-radius limits; a failed check halts the runbook and hands it to a person. Also on this path: deploy correlation needs CI access, code-aware RCA (WP-216), live log browsing from the UI (needs an ADR) | conversation review 2026-11-29 | after WP-218; not scheduled |
 
 ## LLM boundary
 
