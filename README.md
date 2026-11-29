@@ -44,6 +44,8 @@ cd SupportAgent
 
 Sign in with **Chrome, Edge or Firefox**. Keycloak's sign-in cookies are marked secure, and those browsers accept secure cookies on `http://localhost`. Safari may not.
 
+Start on **System**: a 3D model of the system with an icon for each kind of part. Select a part to drill into it, use the legend or **Filters** to narrow the view, and follow an open case to see how the agent decided, step by step, with the evidence behind each claim ([ADR-0025](docs/adr/0025-admin-ui-evidence-room.md)).
+
 Your answers and secrets are written to `local/` (git-ignored). Secrets live only in `local/.env`, which is private to you (mode 600). All ports bind to `127.0.0.1`, so nothing is reachable from your network.
 
 ### Scripted install

@@ -855,7 +855,7 @@ automation_actors(tenant_id, sys_user, kind, confirmed_by→users)              
 | Layer | Choice |
 |---|---|
 | Language/tooling | Python 3.12 · uv · ruff · pytest · Typer (CLI) |
-| API | FastAPI + HTMX admin (approvals, stats, graph view — no SPA) |
+| API | FastAPI + server-rendered admin (Jinja); same-origin vendored JavaScript only, including three.js for the 3D system explorer; no SPA, no CDN, CSP unchanged ([ADR-0025](../adr/0025-admin-ui-evidence-room.md)) |
 | Types | Pydantic v2 — `AlertEvent` / `TriageResult` / `Action` are the contract |
 | Storage | SQLite default, Postgres via flag (invariant suite must pass on both, §2) · SQLAlchemy · **Alembic** migrations (triggers in both dialects) |
 | Search | SQLite FTS5 (BM25) + normalized-signature index + optional sqlite-vec |

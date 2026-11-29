@@ -60,7 +60,7 @@ What it needs from a person is listed under **Needed from you**, most valuable f
 
 ## 3. Review
 
-- **System** (`/ui/system`): every component with its summary, what it publishes, consumes, writes, reads, runs and calls, and its detectors and cases.
+- **System** (`/ui/system`): the system as a 3D model. Each part is drawn as an icon of its kind (a server rack is a service, a gear a job, stacked discs hold data, a pipe is a topic, a cloud is outside the system), and proposed facts are wireframe or dashed. Select a part to fly to it: its connections unfold, and the side panel shows its summary, what it publishes, consumes, writes, reads, runs and calls, and its cases. Narrow the view from the legend (select a kind to show only that kind) or from **Filters** (status, open cases, relation, technology); the filters stay in the URL, so a view can be shared. Every component is also listed below the model as a card.
 - **Review the graph:** confirm or reject facts. "Confirm all" accepts everything that came from code and config at once.
 - **Catalog** (`/ui/onboarding/catalog`): accept the services the instance should know, each with a paging integration (`pagerduty:…`, `opsgenie:…`, or `none:<who>` when there's no pager). They take effect at once.
 - **Detectors** (`/ui/onboarding/detectors`): enable the ones you want. The instance evaluates them itself every minute, and a firing one becomes a case. If your own Alertmanager already sends the same alerts, leave them off here, so nothing fires twice.
