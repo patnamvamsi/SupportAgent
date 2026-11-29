@@ -263,9 +263,10 @@ a.label.alert .more { font-weight: 500; color: var(--muted); }
 .legend i.dash { border-top-style: dashed; }
 .legend i.path { border: 0; height: 4px; background: var(--agent); border-radius: 2px; }
 .legend i.open { width: 12px; height: 12px; border: 2px solid var(--seal); border-radius: 50%; }
-.legend .kinds { display: inline-flex; gap: .7rem; }
+.legend .kinds { display: inline-flex; flex-wrap: wrap; gap: .3rem .8rem; }
 .legend .kinds b { display: inline-flex; align-items: center; gap: .3rem; font-weight: 500; }
-.legend .kinds b::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--k); }
+.legend .kinds b[hidden] { display: none; }
+.legend .kinds .icon { width: 18px; height: 18px; color: var(--k); stroke-width: 1.8; }
 .legend .k-service { --k: var(--k-service); } .legend .k-job { --k: var(--k-job); } .legend .k-data { --k: var(--k-data); }
 .legend .k-topic { --k: var(--k-topic); } .legend .k-external { --k: var(--k-external); }
 .below { padding: 8px 36px 64px; max-width: 1280px; }
