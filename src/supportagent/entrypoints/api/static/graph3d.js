@@ -303,6 +303,7 @@
     graph.edges.forEach(addEdge);
     const shapes = new Set([...nodes.values()].map((n) => n.shape));
     root.querySelectorAll("[data-shape]").forEach((b) => (b.hidden = !shapes.has(b.dataset.shape)));
+    buildFilters();
     const perNode = new Map();
     // One marker per part: its most pressing case (the server sends them most severe first).
     (graph.cases || []).forEach((c) => perNode.set(c.node, (perNode.get(c.node) || []).concat([c])));
@@ -323,7 +324,7 @@
       if (!n.data.component && touching.size >= 2) n.isKey = true;
     });
     if (![...nodes.values()].some((n) => n.isKey)) nodes.forEach((n) => (n.isKey = true));
-    refresh(true);
+    apply(true);
     // Settle the layout before the first frame, so the model opens already framed.
     for (let i = 0; i < 600 && alpha >= 0.003; i++) tick();
     framed = true;
@@ -331,13 +332,166 @@
     animate();
   }
 
+  // --- filters: like an ontology view, narrow by kind, status, cases, relation, tech -------
+  // An empty set means "any". Filters reach past "Key elements": asking for tables shows
+  // every table. The drill trail itself always stays in view.
+  const F = { shape: new Set(), status: new Set(), open: false, rel: new Set(), tech: new Set() };
+  const NAMES = {
+    shape: { service: "Service", ui: "Screen", job: "Job", database: "Database", table: "Table", topic: "Topic", runtime: "Runtime", external: "External" },
+    status: { confirmed: "Confirmed", proposed: "Proposed" },
+  };
+  const nameOf = (key, value) => (NAMES[key] && NAMES[key][value]) || (key === "rel" ? value.replace(/_/g, " ") : value);
+  const filtering = () => !!(F.shape.size || F.status.size || F.open || F.rel.size || F.tech.size);
+  const relOk = (kind) => !F.rel.size || F.rel.has(kind);
+  function passes(n) {
+    const d = n.data;
+    if (F.shape.size && !F.shape.has(n.shape)) return false;
+    if (F.status.size && !F.status.has(d.status === "proposed" ? "proposed" : "confirmed")) return false;
+    if (F.open && !(d.open > 0)) return false;
+    if (F.tech.size && !(d.tech || []).some((t) => F.tech.has(t))) return false;
+    if (F.rel.size && !(around.get(d.id) || []).some((l) => F.rel.has(l.edge.kind))) return false;
+    return true;
+  }
+
+  const filterWrap = root.querySelector(".filter-wrap");
+  const filterBox = root.querySelector("[data-filters]");
+  const filterBtn = root.querySelector("[data-filter-toggle]");
+  const filterCount = root.querySelector("[data-filter-count]");
+  const activeRow = root.querySelector("[data-active]");
+  (function readUrl() {
+    const q = new URLSearchParams(location.search);
+    ["shape", "status", "rel", "tech"].forEach((k) => (q.get(k) || "").split(",").filter(Boolean).forEach((v) => F[k].add(v)));
+    F.open = q.get("open") === "1";
+  })();
+  function writeUrl() {
+    const q = new URLSearchParams(location.search);
+    ["shape", "status", "rel", "tech"].forEach((k) => (F[k].size ? q.set(k, [...F[k]].join(",")) : q.delete(k)));
+    if (F.open) q.set("open", "1"); else q.delete("open");
+    const query = q.toString();
+    history.replaceState(null, "", location.pathname + (query ? "?" + query : "") + location.hash);
+  }
+  function glyph(id) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("aria-hidden", "true");
+    const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    use.setAttribute("href", "#" + id);
+    svg.appendChild(use);
+    return svg;
+  }
+  function tally(values) {
+    const out = new Map();
+    values.forEach((v) => out.set(v, (out.get(v) || 0) + 1));
+    return [...out.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+  }
+  function buildFilters() {
+    if (!filterBox) return;
+    const all = [...nodes.values()];
+    const facet = (title, key, entries, icon) => {
+      if (!entries.length) return null;
+      const set = el("fieldset", { class: "facet" });
+      set.appendChild(el("legend", {}, title));
+      entries.forEach(([value, count]) => {
+        const row = el("label", { class: "opt" });
+        const box = el("input", { type: "checkbox", "data-key": key, "data-value": value });
+        row.appendChild(box);
+        if (icon) { const g = glyph(icon(value)); g.classList.add("k-" + FAMILY[value]); row.appendChild(g); }
+        row.appendChild(el("span", { class: "name" }, nameOf(key, value)));
+        row.appendChild(el("span", { class: "n" }, String(count)));
+        set.appendChild(row);
+      });
+      return set;
+    };
+    const order = Object.keys(NAMES.shape);
+    const parts = [
+      facet("Kind", "shape", tally(all.map((n) => n.shape)).sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])), (v) => "k-" + v),
+      facet("Status", "status", tally(all.map((n) => (n.data.status === "proposed" ? "proposed" : "confirmed")))),
+      facet("Open cases", "open", [["1", all.filter((n) => n.data.open > 0).length]].filter((x) => x[1] > 0)),
+      facet("Relation", "rel", tally(edges.map((e) => e.kind))),
+      facet("Technology", "tech", tally(all.flatMap((n) => n.data.tech || [])).slice(0, 14)),
+    ].filter(Boolean);
+    const openLabel = parts.find((f) => f.querySelector('[data-key="open"]'));
+    if (openLabel) openLabel.querySelector(".name").textContent = "Only parts with an open case";
+    const foot = el("div", { class: "facet-foot" });
+    const clearAll = el("button", { type: "button" }, "Clear all");
+    clearAll.addEventListener("click", () => { clearFilters(); });
+    const done = el("button", { type: "button", class: "primary" }, "Done");
+    done.addEventListener("click", () => toggleFilters(false));
+    foot.append(clearAll, done);
+    filterBox.replaceChildren(el("p", { class: "facet-head" }, "Show only what matches. Within a group any ticked value matches; across groups all must."), ...parts, foot);
+    filterBox.addEventListener("change", (ev) => {
+      const box = ev.target.closest("input[data-key]");
+      if (!box) return;
+      const key = box.dataset.key, value = box.dataset.value;
+      if (key === "open") F.open = box.checked;
+      else if (box.checked) F[key].add(value);
+      else F[key].delete(value);
+      apply();
+    });
+  }
+  function clearFilters() {
+    F.shape.clear(); F.status.clear(); F.rel.clear(); F.tech.clear(); F.open = false;
+    apply();
+  }
+  function toggleFilters(open) {
+    if (!filterBox) return;
+    filterBox.hidden = !open;
+    filterBtn.setAttribute("aria-expanded", String(open));
+    if (open) { const first = filterBox.querySelector("input"); if (first) first.focus({ preventScroll: true }); } else filterBtn.focus({ preventScroll: true });
+  }
+  if (filterBtn) {
+    filterBtn.addEventListener("click", () => toggleFilters(filterBox.hidden));
+    document.addEventListener("pointerdown", (ev) => { if (!filterBox.hidden && !filterWrap.contains(ev.target)) toggleFilters(false); });
+  }
+  root.querySelectorAll(".legend [data-shape]").forEach((b) => b.addEventListener("click", () => {
+    const shape = b.dataset.shape;
+    if (F.shape.has(shape)) F.shape.delete(shape); else F.shape.add(shape);
+    apply();
+  }));
+  function apply(first) {
+    if (filterBox) filterBox.querySelectorAll("input[data-key]").forEach((box) => {
+      const key = box.dataset.key;
+      box.checked = key === "open" ? F.open : F[key].has(box.dataset.value);
+    });
+    root.querySelectorAll(".legend [data-shape]").forEach((b) => b.setAttribute("aria-pressed", String(F.shape.has(b.dataset.shape))));
+    root.querySelector(".legend .kinds").classList.toggle("narrowed", F.shape.size > 0);
+    const n = F.shape.size + F.status.size + F.rel.size + F.tech.size + (F.open ? 1 : 0);
+    if (filterCount) { filterCount.hidden = !n; filterCount.textContent = String(n); }
+    if (filterBtn) filterBtn.classList.toggle("on", n > 0);
+    if (!first) { writeUrl(); framed = !!trail.length; }
+    refresh(true);
+    renderActive();
+  }
+  function renderActive() {
+    if (!activeRow) return;
+    if (!filtering()) { activeRow.hidden = true; activeRow.replaceChildren(); return; }
+    const chips = [];
+    ["shape", "status", "rel", "tech"].forEach((key) => F[key].forEach((value) => chips.push([key, value, nameOf(key, value)])));
+    if (F.open) chips.push(["open", "1", "Open cases only"]);
+    const shown = [...nodes.values()].filter((x) => x.shown).length;
+    const count = el("span", { class: "showing" }, shown ? `Showing ${shown} of ${nodes.size}` : "Nothing matches these filters");
+    const items = chips.map(([key, value, label]) => {
+      const chip = el("button", { type: "button", class: "fchip", "aria-label": `Remove filter: ${label}` });
+      if (key === "shape") chip.appendChild(glyph("k-" + value));
+      chip.appendChild(el("span", {}, label));
+      chip.appendChild(glyph("i-x"));
+      chip.addEventListener("click", () => { if (key === "open") F.open = false; else F[key].delete(value); apply(); });
+      return chip;
+    });
+    const clearAll = el("button", { type: "button", class: "clear" }, "Clear all");
+    clearAll.addEventListener("click", clearFilters);
+    activeRow.replaceChildren(count, ...items, clearAll);
+    activeRow.hidden = false;
+  }
+
   // --- what is shown -------------------------------------------------------------------
   function refresh(reheat) {
     const show = new Set();
-    nodes.forEach((n, id) => { if (scope === "all" || n.isKey) show.add(id); });
+    const narrowed = filtering();
+    nodes.forEach((n, id) => { if ((scope === "all" || n.isKey || narrowed) && passes(n)) show.add(id); });
     trail.forEach((id) => {
       show.add(id);
-      (around.get(id) || []).forEach((l) => show.add(l.other.data.id));
+      (around.get(id) || []).forEach((l) => { if (relOk(l.edge.kind) && passes(l.other)) show.add(l.other.data.id); });
     });
     nodes.forEach((n, id) => {
       const on = show.has(id);
@@ -349,7 +503,7 @@
       n.shown = on;
       n.group.visible = on;
     });
-    edges.forEach((e) => { e.shown = e.a.shown && e.b.shown; e.line.visible = e.shown; });
+    edges.forEach((e) => { e.shown = e.a.shown && e.b.shown && relOk(e.kind); e.line.visible = e.shown; });
     if (reheat) alpha = Math.max(alpha, 0.6);
     paintSelection();
   }
@@ -497,7 +651,7 @@
     });
     ordered.forEach(([id, n]) => {
       const roomy = w >= 640 || n.data.component; // a phone labels components until one is opened
-      const wanted = n.shown && ((roomy && (n.isKey || scope === "all")) || (focus && focus.has(id)) || id === hovered || trail.includes(id));
+      const wanted = n.shown && ((roomy && (n.isKey || scope === "all" || filtering())) || (focus && focus.has(id)) || id === hovered || trail.includes(id));
       v.copy(n.pos);
       v.y += n.size * 1.6;
       v.project(camera);
@@ -680,6 +834,7 @@
     if (id) select(id);
   });
   document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && filterBox && !filterBox.hidden) { toggleFilters(false); return; }
     if (ev.key === "Escape" && !ev.target.closest("input, select, textarea")) back();
   });
   root.querySelectorAll("[data-scope]").forEach((b) => b.addEventListener("click", () => {

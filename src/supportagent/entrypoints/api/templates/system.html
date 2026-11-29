@@ -20,9 +20,13 @@
           <button type="button" data-scope="key" aria-pressed="true">Key elements</button>
           <button type="button" data-scope="all" aria-pressed="false">Everything</button>
         </div>
-        <button type="button" data-paths aria-pressed="true" hidden>Case paths</button>
-        <button type="button" data-reset>Reset view</button>
+        <div class="filter-wrap">
+          <button type="button" data-filter-toggle aria-expanded="false" aria-controls="graph-filters"><svg class="icon" aria-hidden="true"><use href="#i-filter"/></svg>Filters<b class="count" data-filter-count hidden></b></button>
+          <div class="facets" id="graph-filters" role="dialog" aria-label="Filter the graph" data-filters hidden></div>
+        </div>
+        <button type="button" class="icon-only" data-reset aria-label="Reset view" title="Reset view"><svg class="icon" aria-hidden="true"><use href="#i-reset"/></svg></button>
       </div>
+      <div class="active-filters" aria-live="polite" data-active hidden></div>
     </div>
     <div class="viewport">
       <canvas class="scene" aria-hidden="true"></canvas>
@@ -30,8 +34,17 @@
     </div>
     <p class="no-webgl" hidden>This browser can't draw the 3D view. The components are listed below.</p>
     <div class="legend" aria-label="Legend">
-      <span class="kinds"><b class="k-service" data-shape="service"><svg class="icon" aria-hidden="true"><use href="#k-service"/></svg>service</b><b class="k-service" data-shape="ui"><svg class="icon" aria-hidden="true"><use href="#k-ui"/></svg>screen</b><b class="k-job" data-shape="job"><svg class="icon" aria-hidden="true"><use href="#k-job"/></svg>job</b><b class="k-data" data-shape="database"><svg class="icon" aria-hidden="true"><use href="#k-database"/></svg>database</b><b class="k-data" data-shape="table"><svg class="icon" aria-hidden="true"><use href="#k-table"/></svg>table</b><b class="k-topic" data-shape="topic"><svg class="icon" aria-hidden="true"><use href="#k-topic"/></svg>topic</b><b class="k-external" data-shape="runtime"><svg class="icon" aria-hidden="true"><use href="#k-runtime"/></svg>runtime</b><b class="k-external" data-shape="external"><svg class="icon" aria-hidden="true"><use href="#k-external"/></svg>external</b></span>
-      <span><i></i>confirmed</span><span><i class="dash"></i>proposed</span><span><i class="open"></i>open case</span><span><i class="path"></i>agent's path</span><span><b class="tag">n/m held</b>RCA checks</span>
+      <span class="kinds" role="group" aria-label="Show kinds">
+        <button type="button" class="k-service" data-shape="service" aria-pressed="false" title="Show only services; select more to add them"><svg class="icon" aria-hidden="true"><use href="#k-service"/></svg>service</button>
+        <button type="button" class="k-service" data-shape="ui" aria-pressed="false" title="Show only screens; select more to add them"><svg class="icon" aria-hidden="true"><use href="#k-ui"/></svg>screen</button>
+        <button type="button" class="k-job" data-shape="job" aria-pressed="false" title="Show only jobs; select more to add them"><svg class="icon" aria-hidden="true"><use href="#k-job"/></svg>job</button>
+        <button type="button" class="k-data" data-shape="database" aria-pressed="false" title="Show only databases; select more to add them"><svg class="icon" aria-hidden="true"><use href="#k-database"/></svg>database</button>
+        <button type="button" class="k-data" data-shape="table" aria-pressed="false" title="Show only tables; select more to add them"><svg class="icon" aria-hidden="true"><use href="#k-table"/></svg>table</button>
+        <button type="button" class="k-topic" data-shape="topic" aria-pressed="false" title="Show only topics; select more to add them"><svg class="icon" aria-hidden="true"><use href="#k-topic"/></svg>topic</button>
+        <button type="button" class="k-external" data-shape="runtime" aria-pressed="false" title="Show only runtimes; select more to add them"><svg class="icon" aria-hidden="true"><use href="#k-runtime"/></svg>runtime</button>
+        <button type="button" class="k-external" data-shape="external" aria-pressed="false" title="Show only externals; select more to add them"><svg class="icon" aria-hidden="true"><use href="#k-external"/></svg>external</button>
+      </span>
+      <span><i></i>confirmed</span><span><i class="dash"></i>proposed</span><span><i class="open"></i>open case</span><button type="button" class="toggle" data-paths aria-pressed="true" title="Show or hide where the agent took each open case" hidden><i class="path"></i>agent's path</button><span><b class="tag">n/m held</b>RCA checks</span>
     </div>
   </section>
   <aside class="dossier" aria-live="polite" data-dossier>
@@ -67,7 +80,8 @@
     <details class="intro"{% if not lead %} open{% endif %}>
       <summary>How to read this</summary>
       <ol>
-        <li>Each shape is a part of the system: spheres are services, diamonds are jobs, cylinders hold data, rings are topics.</li>
+        <li>Each shape says what a part is: a server rack is a service, a gear a job, stacked discs hold data, a pipe is a topic, a cloud sits outside the system. The legend names them all.</li>
+        <li>Select a kind in the legend to show only that kind, or open <strong>Filters</strong> to narrow by status, open cases, relation or technology.</li>
         <li>Lines show what talks to what. A dashed line is a fact SupportAgent proposed and nobody has confirmed yet.</li>
         <li>Select a part to fly to it. Its connections unfold, and this panel becomes its file.</li>
         <li>A red ring means the part has an open case.</li>
