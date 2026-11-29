@@ -112,6 +112,7 @@ def test_pages_load_only_same_origin_scripts(
     assert "<script>" not in page.text and " style=" not in page.text, "CSP: nothing inline"
     assert 'aria-current="page"' in page.text and "Every component" in page.text
     assert 'data-shape="database"' in page.text and 'href="#k-database"' in page.text, "legend"
+    assert "data-filter-toggle" in page.text and "data-filters hidden" in page.text, "filters"
 
 
 _DECISION: dict[str, object] = {
