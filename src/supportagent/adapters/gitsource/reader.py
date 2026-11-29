@@ -23,6 +23,7 @@ from __future__ import annotations
 import base64
 import fnmatch
 import os
+import re
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -124,6 +125,7 @@ def read_local(  # noqa: PLR0913 — the source and its limits
         raise ConfigError(f"no directory matches {spec!r}")  # noqa: TRY003
     for root in roots:
         into.repos.append(root.name)
+        into.commits.update(checkout_commits(root, root.name))
         for path in _walk(root, into, root.name, exclude):
             rel = path.relative_to(root).as_posix()
             if never_read(rel) or not path_matches(rel, globs) or excluded(rel, exclude):
@@ -134,6 +136,76 @@ def read_local(  # noqa: PLR0913 — the source and its limits
                 into.skipped[f"{root.name}/{rel}"] = f"unreadable ({exc.strerror})"
                 continue
             _add(into, f"{root.name}/{rel}", raw, max_files, max_file_bytes)
+
+
+_SHA = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+#: How deep under a source directory checkouts are looked for (``/mnt/system/<repo>``).
+_CHECKOUT_DEPTH = 2
+
+
+def checkout_commits(root: Path, repo: str) -> dict[str, str]:
+    """WP-216: the commit each Git checkout at or under ``root`` has checked out.
+
+    Read from the ``.git`` files themselves (``HEAD``, the ref it names, or
+    ``packed-refs``); nothing is run, so a checkout's own Git configuration is
+    never in play. A checkout whose commit can't be read is left out.
+    """
+    found: dict[str, str] = {}
+    level = [root]
+    for depth in range(_CHECKOUT_DEPTH + 1):
+        below: list[Path] = []
+        for here in level:
+            sha = head_commit(here / ".git")
+            if sha is not None:
+                rel = here.relative_to(root).as_posix()
+                found[repo if rel == "." else f"{repo}/{rel}"] = sha
+            if depth < _CHECKOUT_DEPTH:
+                try:
+                    below.extend(
+                        d
+                        for d in sorted(here.iterdir())
+                        if d.is_dir() and not d.is_symlink() and d.name not in _SKIP_DIRS
+                    )
+                except OSError:
+                    continue
+        level = below
+    return found
+
+
+def head_commit(git: Path) -> str | None:  # noqa: PLR0911 — each way HEAD can be unreadable
+    """The commit ``HEAD`` points at in a ``.git`` directory (or a ``gitdir:`` file)."""
+    try:
+        if git.is_file():
+            pointer = git.read_text(encoding="utf-8").strip()
+            if not pointer.startswith("gitdir:"):
+                return None
+            git = (git.parent / pointer.removeprefix("gitdir:").strip()).resolve()
+        if not git.is_dir():
+            return None
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if _SHA.match(head):
+            return head
+        if not head.startswith("ref: "):
+            return None
+        ref = head.removeprefix("ref: ").strip()
+        common = git
+        commondir = git / "commondir"
+        if commondir.is_file():
+            common = (git / commondir.read_text(encoding="utf-8").strip()).resolve()
+        for base in (git, common):
+            loose = base / ref
+            if loose.is_file():
+                sha = loose.read_text(encoding="utf-8").strip()
+                return sha if _SHA.match(sha) else None
+        packed = common / "packed-refs"
+        if packed.is_file():
+            for line in packed.read_text(encoding="utf-8").splitlines():
+                sha, _, name = line.partition(" ")
+                if name.strip() == ref and _SHA.match(sha):
+                    return sha
+    except (OSError, UnicodeDecodeError):
+        return None
+    return None
 
 
 def _walk(root: Path, into: IngestedFiles, repo: str, exclude: Sequence[str] = ()) -> list[Path]:
@@ -206,6 +278,15 @@ class GitHubReader:
         for repo in self._repos(owner, name_glob):
             into.repos.append(repo["name"])
             branch = repo.get("default_branch") or "main"
+            # WP-216: pin the branch's commit, so every file is read at the same one.
+            try:
+                head = self._get(f"/repos/{owner}/{repo['name']}/commits/{branch}", {})
+            except _NotFoundError:
+                head = {}
+            sha = str(head.get("sha") or "")
+            if _SHA.match(sha):
+                into.commits[repo["name"]] = sha
+                branch = sha
             tree = self._get(
                 f"/repos/{owner}/{repo['name']}/git/trees/{branch}", {"recursive": "1"}
             )
@@ -298,4 +379,4 @@ def _add(into: IngestedFiles, key: str, raw: bytes, max_files: int, max_file_byt
         into.files[key] = raw.decode("utf-8", errors="replace")
 
 
-__all__ = ["GitHubReader", "path_matches", "read_local"]
+__all__ = ["GitHubReader", "checkout_commits", "head_commit", "path_matches", "read_local"]

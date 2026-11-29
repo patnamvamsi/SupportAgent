@@ -31,6 +31,8 @@ class IngestedFiles:
     #: ``<repo>/<path>`` -> why it wasn't read (too large, binary, budget)
     skipped: dict[str, str] = field(default_factory=dict)
     repos: list[str] = field(default_factory=list)
+    #: WP-216: ``<repo>`` or ``<repo>/<dir>`` (a checkout inside it) -> the commit read.
+    commits: dict[str, str] = field(default_factory=dict)
 
     @property
     def truncated(self) -> bool:

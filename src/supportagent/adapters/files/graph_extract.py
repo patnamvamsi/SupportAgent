@@ -78,6 +78,8 @@ class _Collect:
     code_roots: dict[tuple[str, str], set[str]] = field(default_factory=dict)
     #: code files whose facts no component owns
     unowned: set[str] = field(default_factory=set)
+    #: WP-216: (repo, path prefix) -> where the image puts that code (``COPY`` destination)
+    containers: dict[tuple[str, str], str] = field(default_factory=dict)
 
     def node(
         self,
@@ -134,6 +136,35 @@ def structured_facts(
     _live(out, live, discovery)
     _reconcile(out)
     return out.facts
+
+
+def code_map(
+    files: Mapping[str, str], declared: Sequence[tuple[str, Extractor]] = ()
+) -> dict[str, list[tuple[str, str | None]]]:
+    """WP-216: each component's code, as ``(<repo>/<dir>, path in its image or None)``.
+
+    The same discovery the code layer uses (ADR-0023 §3): a Compose build
+    context and its Dockerfile's ``COPY``; a repository a built-in rule claims
+    as one component is that component's code, at an unknown image path.
+    """
+    out = _Collect()
+    by_repo: dict[str, dict[str, str]] = {}
+    for key, text in files.items():
+        repo, _, path = key.partition("/")
+        by_repo.setdefault(repo, {})[path] = text
+    for repo, repo_files in sorted(by_repo.items()):
+        _components(out, repo, repo_files)
+    _declared(out, by_repo, declared, own=True)
+    _declared(out, by_repo, declared, own=False)
+    _resolve_code_roots(out, by_repo)
+    found: dict[str, list[tuple[str, str | None]]] = {}
+    for (repo, root), components in sorted(out.code_roots.items()):
+        directory = f"{repo}/{root}" if root else repo
+        for component in sorted(components):
+            found.setdefault(component, []).append((directory, out.containers.get((repo, root))))
+    for repo, component in sorted(out.components.items()):
+        found.setdefault(component, [(repo, None)])
+    return found
 
 
 # --- ADR-0016: plugin-declared rules --------------------------------------------------
@@ -219,9 +250,6 @@ def _code_root(  # noqa: PLR0917 — one rule match, and where it sits
     out.builds.setdefault((repo, path, component), {})[rule.code_root] = raw.strip()
 
 
-_COPY = re.compile(r"^\s*(?:COPY|ADD)\s+(.+)$", re.I | re.M)
-
-
 def _resolve_code_roots(out: _Collect, by_repo: Mapping[str, Mapping[str, str]]) -> None:
     """A component owns the code its image copies (ADR-0023 §3).
 
@@ -244,33 +272,68 @@ def _resolve_code_roots(out: _Collect, by_repo: Mapping[str, Mapping[str, str]])
             ctx_repo, ctx_dir = repo, ("" if joined == "." else joined)
         dockerfile = _join(ctx_dir, build.get("dockerfile", "Dockerfile"))
         text = by_repo[ctx_repo].get(dockerfile)
-        roots = _copied(text, ctx_dir) if text is not None else []
-        if not roots:
+        copies = _copies(text, ctx_dir) if text is not None else []
+        if not copies:
             fallback = posixpath.dirname(dockerfile) if "dockerfile" in build else ctx_dir
-            roots = [fallback]
-        for root in roots:
+            copies = [(fallback, None)]
+        for root, dest in copies:
             out.code_roots.setdefault((ctx_repo, root), set()).add(component)
+            if dest is not None:
+                out.containers.setdefault((ctx_repo, root), dest)
 
 
-def _copied(dockerfile: str, ctx_dir: str) -> list[str]:
+_WORKDIR = re.compile(r"^\s*(COPY|ADD|WORKDIR)\s+(.+)$", re.I | re.M)
+
+
+def _copies(dockerfile: str, ctx_dir: str) -> list[tuple[str, str | None]]:
+    """Each ``COPY``/``ADD`` source in the build context, with where it lands in the image.
+
+    A relative destination is under the ``WORKDIR`` in force; a source that is a
+    single file copied into a directory keeps its name there.
+    """
     text = re.sub(r"\\\n", " ", dockerfile)
-    roots: list[str] = []
-    for match in _COPY.finditer(text):
-        args = match.group(1).strip()
-        if args.startswith("["):
-            try:
-                parts = [str(a) for a in json.loads(args)]
-            except ValueError:
-                continue
-        else:
-            parts = args.split()
-        if any(p.startswith("--from") for p in parts):
+    workdir = "/"
+    found: list[tuple[str, str | None]] = []
+    for match in _WORKDIR.finditer(text):
+        if match.group(1).upper() == "WORKDIR":
+            target = match.group(2).strip().strip('"')
+            workdir = posixpath.normpath(posixpath.join(workdir, target))
             continue
-        sources = [p for p in parts if not p.startswith("--")][:-1]
-        for source in sources:
-            cleaned = source.split("*", 1)[0].rstrip("/")
-            roots.append(_join(ctx_dir, cleaned) if cleaned not in ("", ".") else ctx_dir)
-    return roots
+        for root, dest in _copy_args(match.group(2).strip(), ctx_dir):
+            if dest is None or "$" in dest:
+                found.append((root, None))
+                continue
+            landed = posixpath.normpath(posixpath.join(workdir, dest))
+            found.append((root, landed))
+    return found
+
+
+def _copy_args(args: str, ctx_dir: str) -> list[tuple[str, str | None]]:
+    if args.startswith("["):
+        try:
+            parts = [str(a) for a in json.loads(args)]
+        except ValueError:
+            return []
+    else:
+        parts = args.split()
+    if any(p.startswith("--from") for p in parts):
+        return []
+    plain = [p for p in parts if not p.startswith("--")]
+    if len(plain) < 2:  # noqa: PLR2004 — a source and a destination
+        return []
+    *sources, dest = plain
+    out: list[tuple[str, str | None]] = []
+    for source in sources:
+        wild = "*" in source
+        cleaned = source.split("*", 1)[0].rstrip("/")
+        root = _join(ctx_dir, cleaned) if cleaned not in ("", ".") else ctx_dir
+        landed: str | None = dest
+        if wild:
+            landed = None
+        elif dest.endswith("/") and cleaned not in ("", "."):
+            landed = posixpath.join(dest, posixpath.basename(cleaned))
+        out.append((root, landed))
+    return out
 
 
 def _join(base: str, rel: str) -> str:
@@ -939,4 +1002,4 @@ def mapped_cmdb_classes(declared: Sequence[tuple[str, Extractor]]) -> frozenset[
     )
 
 
-__all__ = ["mapped_cmdb_classes", "structured_facts"]
+__all__ = ["code_map", "mapped_cmdb_classes", "structured_facts"]

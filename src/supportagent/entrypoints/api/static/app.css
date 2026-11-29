@@ -380,6 +380,17 @@ details.intro > summary { margin-bottom: .3rem; }
 .exhibits li.not-held .res { color: var(--ink-2); }
 .exhibits li.not-run { opacity: .7; }
 .exhibits li.not-run .what { text-decoration: line-through; text-decoration-color: var(--muted); }
+.code-head { margin: .9rem 0 0; font-size: .92rem; }
+.exhibits.code .where, .exhibits.code .excerpt, .exhibits.code .logline { grid-column: 2 / 4; }
+.exhibits.code .where { font-size: .88rem; color: var(--ink-2); overflow-wrap: anywhere; }
+.exhibits.code .what code { font-weight: 600; overflow-wrap: anywhere; }
+.excerpt { margin: .25rem 0 0; padding: .35rem 0; font: 12.5px/1.55 var(--mono); background: var(--sunk); border: 1px solid var(--line); border-radius: 6px; overflow-x: auto; }
+.excerpt .ln { display: block; padding: 0 .75rem 0 0; white-space: pre; }
+.excerpt .ln b { display: inline-block; min-width: 3.4em; padding-right: .8em; text-align: right; color: var(--muted); font-weight: 400; user-select: none; }
+.excerpt .ln.hit { background: var(--seal-tint); }
+.excerpt .ln.hit b { color: var(--seal); font-weight: 700; }
+.logline summary { cursor: pointer; font-size: .82rem; color: var(--muted); }
+.logline pre { margin: .25rem 0 0; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); }
 .claim { margin: .35rem 0; padding: .45rem .65rem; border-radius: 6px; background: var(--sunk); }
 .claim.speculation { border: 1px dashed var(--line-2); background: transparent; }
 .claim.contradicted { background: var(--seal-tint); }

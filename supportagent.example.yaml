@@ -126,6 +126,12 @@ rca:                                 # v0.1 RCA-lite (WP-110); routes opt in wit
   max_hypotheses: 3
   max_claims: 5                      # entailment-checked claims; the rest are speculation
   entail_budget_s: 20
+  code:                              # WP-216: follow the errors a component logged into its code
+    enabled: true                    # needs logs.search (tools.loki) and onboarding's code snapshot
+    log_query: '{service="{{service}}"}'   # the component's logs, as a LogQL stream selector
+    window_min: 60                   # how far before the case opened to look
+    max_errors: 3                    # the most recent distinct errors placed in the code
+    max_tokens: 1200                 # entail budget for code claims, apart from the runbook's
 severity:                            # ADR-0009: where a case's severity comes from
   strategy: source_priority          # ServiceNow priority (1-4 -> P1-P4, 5 -> P4); the LLM's only when absent
 retention:

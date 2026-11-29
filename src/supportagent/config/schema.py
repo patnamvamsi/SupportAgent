@@ -566,6 +566,25 @@ class Paging(DomainModel):
     opsgenie: PagingOpsgenie | None = None
 
 
+class RcaCode(DomainModel):
+    """WP-216 (ADR-0022 §5): follow the errors a case's component logged into its code.
+
+    It reads ``logs.search`` (so a log store must be configured) and onboarding's
+    snapshot of the system's code. Either missing, it notes why and reads nothing.
+    """
+
+    enabled: bool = True
+    #: The component's logs as a LogQL stream selector; ``{{service}}`` is filled in.
+    log_query: str = Field(default='{service="{{service}}"}', min_length=3, max_length=300)
+    #: How far before the case opened to look for errors.
+    window_min: int = Field(default=60, ge=5, le=1440)
+    max_lines: int = Field(default=100, ge=10, le=100)
+    max_errors: int = Field(default=3, ge=1, le=10)
+    max_frames: int = Field(default=3, ge=1, le=10)
+    #: ``entail`` tokens for the code claims, apart from the runbook's budget.
+    max_tokens: int = Field(default=1200, ge=0)
+
+
 class Rca(DomainModel):
     """RCA-lite (ARCH §5, §5.4, §5.5; WP-110). Every value is provisional."""
 
@@ -579,6 +598,8 @@ class Rca(DomainModel):
     #: §5.4: at most this many claims are entailment-checked; the rest are speculation.
     max_claims: int = Field(default=5, ge=0, le=20)
     entail_budget_s: float = Field(default=20.0, gt=0)
+    #: WP-216: code-aware RCA.
+    code: RcaCode = Field(default_factory=RcaCode)
 
     @field_validator("prior")
     @classmethod

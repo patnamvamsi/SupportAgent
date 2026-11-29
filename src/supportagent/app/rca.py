@@ -27,6 +27,11 @@ join the plan after the runbook's or the planner's steps (at most
 context inside the untrusted block. A suggestion no check confirmed becomes
 a ``documented_guidance`` claim: never SUPPORTED, never sendable.
 
+**Code (WP-216, ADR-0022 §5)**, when configured: after the plan, the errors the
+case's component logged just before it opened are placed in its code
+(``app.code_rca``). Each placed error is an exhibit with its excerpt and one
+claim, checked by ``entail`` within its own budget. It never changes the outcome.
+
 ``RcaJob`` is the ``rca.run`` worker job: open cases routed to an
 ``rca: lite`` route, one RCA per storm group (the lead only), one artifact
 per case.
@@ -44,6 +49,7 @@ from typing import Literal, Protocol, Self
 import sqlalchemy as sa
 from pydantic import Field
 
+from supportagent.app.code_rca import CodeFindings, CodeTrail, DeepBudget
 from supportagent.app.propose import rca_page_spec, sop_step_spec
 from supportagent.domain.auto import AutoEvidence
 from supportagent.domain.errors import CheckUnevaluated, DomainValidationError, ToolError
@@ -171,6 +177,8 @@ class RcaArtifact:
     guidance: list[dict[str, object]] = field(default_factory=list)
     #: ADR-0014: SOP steps that apply to the SUPPORTED cause (proposed by the job).
     sop_steps: list[SopMatch] = field(default_factory=list)
+    #: WP-216: the errors the component logged, placed in its code.
+    code: CodeFindings | None = None
 
     @property
     def score(self) -> float | None:
@@ -210,6 +218,7 @@ class RcaArtifact:
             "budget": self.budget,
             "guidance": self.guidance,
             "sop_steps": [m.ref() for m in self.sop_steps],
+            "code": self.code.as_dict() if self.code is not None else None,
         }
 
 
@@ -220,6 +229,12 @@ class DocPolicy:
     top_k: int = 3
     max_chars: int = 1500
     max_suggested: int = 2
+
+
+class _Spend(Protocol):
+    tokens: int
+
+    def can_spend(self, tokens: int) -> bool: ...
 
 
 class _Tools(Protocol):
@@ -351,8 +366,13 @@ class RcaService:
         docs: KnowledgeSearch | None = None,
         doc_policy: DocPolicy | None = None,
         readiness: ReadinessPolicy | None = None,
+        code: CodeTrail | None = None,
+        deep_budget: DeepBudget | None = None,
     ) -> None:
         self._kb = knowledge
+        #: WP-216: follow logged errors into the component's code.
+        self._code = code
+        self._deep = deep_budget or DeepBudget()
         #: WP-O6b: a claim for a cause whose class isn't ready is never sendable.
         self._readiness = readiness
         self._docs = docs
@@ -393,13 +413,15 @@ class RcaService:
         plan.extend(self._doc_steps(kb, plan, suggested))
         if not plan:
             self._decision(trace, case, "INCONCLUSIVE", "no_runbook_no_probes")
+            code = self._follow_code(case, trace)
             return RcaArtifact(
                 "INCONCLUSIVE",
                 "no testable plan",
                 "none",
-                claims=_doc_claims(hits, set(), None),
+                claims=_doc_claims(hits, set(), None) + (code.claims if code else []),
                 budget=_spent(budget),
                 guidance=_guidance_refs(hits, suggested),
+                code=code,
             )
 
         evidence: list[Evidence] = []
@@ -428,6 +450,9 @@ class RcaService:
             None,
         )
         claims.extend(_doc_claims(hits, ran, supported))
+        code = self._follow_code(case, trace)
+        if code is not None:
+            claims.extend(code.claims)
         artifact = RcaArtifact(
             outcome=reduction.outcome,
             reason=reduction.reason,
@@ -452,9 +477,21 @@ class RcaService:
                 and (self._readiness is None or self._readiness.proven(supported))
                 else []
             ),
+            code=code,
         )
         self._decision(trace, case, artifact.outcome, artifact.reason)
         return artifact
+
+    def _follow_code(self, case: RcaCase, trace: TraceContext) -> CodeFindings | None:
+        """WP-216: the component's recent errors in its code; their claims entailed."""
+        if self._code is None:
+            return None
+        deep = DeepBudget(self._deep.max_tool_calls, self._deep.max_errors, self._deep.max_tokens)
+        findings = self._code.follow(case.service, case.opened_ts, deep, trace)
+        cited = {e.id: e.cited() for e in findings.evidence}
+        self._entail_against(findings.claims, cited, deep, trace)
+        findings.budget = deep.spent()
+        return findings
 
     def _unproven(self, evidence: Sequence[Evidence]) -> set[str]:
         """The step ids whose hypothesis belongs to a class that isn't ready."""
@@ -608,11 +645,20 @@ class RcaService:
         budget: Budget,
         trace: TraceContext,
     ) -> None:
-        by_step = {e.step.step_id: e for e in evidence}
+        by_step = {e.step.step_id: e.result for e in evidence}
+        self._entail_against(claims, by_step, budget, trace)
+
+    def _entail_against(
+        self,
+        claims: Sequence[Claim],
+        by_id: Mapping[str, object],
+        budget: _Spend,
+        trace: TraceContext,
+    ) -> None:
         started = self._clock.now()
         for index, claim in enumerate(claims):
             elapsed = (self._clock.now() - started).total_seconds()
-            cited = [by_step[s].result for s in claim.cites if s in by_step]
+            cited = [by_id[s] for s in claim.cites if s in by_id]
             variables = entail_variables(claim.text, cited)
             cost = ENTAIL_BASE_TOKENS + len(variables["evidence"]) // 4
             verdict = None

@@ -3,7 +3,7 @@
 {% block content %}
 {% set svc = c.case.service %}
 {% set pending = c.proposals | selectattr("status", "equalto", "pending_approval") | list %}
-{% set ex = {} %}{% if c.rca %}{% for e in c.rca.evidence or [] %}{% set _ = ex.update({e.step: "E-%02d" | format(loop.index)}) %}{% endfor %}{% endif %}
+{% set ex = {} %}{% if c.rca %}{% for e in c.rca.evidence or [] %}{% set _ = ex.update({e.step: "E-%02d" | format(loop.index)}) %}{% endfor %}{% if c.rca.code %}{% for e in c.rca.code.evidence or [] %}{% set _ = ex.update({e.id: "C-%02d" | format(loop.index)}) %}{% endfor %}{% endif %}{% endif %}
 <header class="page-head case-head" data-case="{{ c.case.id }}">
   <div>
     <p class="crumbs"><a href="/ui/cases">Cases</a> › {% if svc %}<a href="/ui/system?focus={{ ('service:' ~ svc) | urlencode }}">{{ svc }}</a>{% else %}unresolved service{% endif %} › <code>{{ c.case.id }}</code></p>
@@ -82,6 +82,22 @@
         </li>{% endfor %}
       </ul>
       {% endif %}
+      {% if c.rca.code and c.rca.code.evidence %}
+      <h4 class="code-head">In the code <span class="muted">· what the component logged before the case opened</span></h4>
+      <ul class="exhibits code">{% for e in c.rca.code.evidence %}
+        <li class="{{ 'held' if e.located else 'not-held' }}">
+          <span class="tag">{{ ex[e.id] }}</span>
+          <span class="what"><code>{{ e.error or "an error" }}</code>{% if e.count > 1 %} <span class="muted">· {{ e.count }} times</span>{% endif %}</span>
+          <span class="res">{{ "found" if e.located else "not found" }}</span>
+          {% if e.located %}{% set top = e.located[0] %}
+          <span class="where"><code>{{ top.file }}:{{ top.line }}</code>{% if top.function %} in <code>{{ top.function }}</code>{% endif %}{% if top.commit %} <span class="muted">at commit <code>{{ top.commit[:12] }}</code></span>{% endif %}{% if top.how == "message" %} <span class="muted">· found by its message</span>{% endif %}</span>
+          <pre class="excerpt" aria-label="{{ top.file }}, lines {{ top.excerpt[0][0] }} to {{ top.excerpt[-1][0] }}">{% for n, text in top.excerpt %}<span class="ln{{ ' hit' if n == top.line else '' }}"><b>{{ n }}</b>{{ text }}</span>{% endfor %}</pre>
+          {% if e.located | length > 1 %}<span class="why">Called from {% for loc in e.located[1:] %}<code>{{ loc.file }}:{{ loc.line }}</code>{% if loc.function %} in <code>{{ loc.function }}</code>{% endif %}{{ ", " if not loop.last }}{% endfor %}.</span>{% endif %}
+          {% else %}<span class="why">{{ e.why }}.</span>{% endif %}
+          {% if e.log %}<details class="logline"><summary>The log line</summary><pre>{{ e.log }}</pre></details>{% endif %}
+        </li>{% endfor %}
+      </ul>
+      {% elif c.rca.code and c.rca.code.note %}<p class="muted">In the code: {{ c.rca.code.note }}.</p>{% endif %}
       {% for claim in c.rca.claims %}
       <p class="claim{% if 'contradicted' in claim.tags %} contradicted{% elif not claim.sendable %} speculation{% endif %}">{% for s in claim.cites or [] %}{% if ex.get(s) %}<span class="tag">{{ ex[s] }}</span> {% endif %}{% endfor %}{{ claim.text }}
       {% if "contradicted" in claim.tags %}: <strong>contradicted by its evidence; never sent</strong>{% elif not claim.sendable %} <span class="muted">(speculation)</span>{% endif %}</p>

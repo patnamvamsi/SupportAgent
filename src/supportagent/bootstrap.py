@@ -67,6 +67,7 @@ from supportagent.adapters.files._yaml import dump_yaml
 from supportagent.adapters.files.calibration_loader import load_calibration
 from supportagent.adapters.files.catalog_loader import load_catalog
 from supportagent.adapters.files.change_set import apply_change_set
+from supportagent.adapters.files.code_snapshot import CODE_MAP, WorkspaceCode
 from supportagent.adapters.files.comms_loader import CommsCatalog, load_comms_catalog
 from supportagent.adapters.files.deprecation_loader import load_deprecation_feed
 from supportagent.adapters.files.eval_loader import (
@@ -76,7 +77,11 @@ from supportagent.adapters.files.eval_loader import (
     load_yaml_records,
 )
 from supportagent.adapters.files.gates_loader import load_promotion_gate, load_quality_gates
-from supportagent.adapters.files.graph_extract import mapped_cmdb_classes, structured_facts
+from supportagent.adapters.files.graph_extract import (
+    code_map,
+    mapped_cmdb_classes,
+    structured_facts,
+)
 from supportagent.adapters.files.knowledge_loader import load_markdown_source, split_front_matter
 from supportagent.adapters.files.pack_loader import load_pack_set
 from supportagent.adapters.files.plugin_loader import (
@@ -173,6 +178,7 @@ from supportagent.app.access_binding import AccessBinding, BindOutcome
 from supportagent.app.approvals import ApprovalService
 from supportagent.app.catalog_review import CatalogReview, CatalogReviewStore, LiveCatalog
 from supportagent.app.classify import Classifier
+from supportagent.app.code_rca import CodePolicy, CodeTrail, DeepBudget
 from supportagent.app.comms import CadenceJob, CommsPlanner, CommsPlans
 from supportagent.app.component_summaries import (
     ComponentSummaryStore,
@@ -1292,6 +1298,8 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
         docs=build_knowledge_index(config, transport=transport),
         doc_policy=doc_policy(config),
         readiness=_readiness_policy(config, uow, clock),
+        code=_code_trail(config, tools),
+        deep_budget=DeepBudget(max_errors=rca.code.max_errors, max_tokens=rca.code.max_tokens),
     )
     rows = [*config.routing, *([config.default] if config.default else [])]
     catalog = _catalog_view(config, engine, clock)
@@ -2826,6 +2834,26 @@ def doc_policy(config: AppConfig) -> DocPolicy:
     return DocPolicy(top_k=k.top_k, max_chars=k.max_guidance_chars, max_suggested=k.max_suggested)
 
 
+def _code_trail(config: AppConfig, tools: ToolRegistry) -> CodeTrail | None:
+    """WP-216: code-aware RCA over onboarding's workspace, when enabled."""
+    code = config.rca.code
+    if not code.enabled:
+        return None
+    redactor = Redactor(detectors=built_in_detectors())
+    return CodeTrail(
+        tools=tools,
+        source=WorkspaceCode(Path(config.onboarding.workspace)),
+        policy=CodePolicy(
+            log_query=code.log_query,
+            window_min=code.window_min,
+            max_lines=code.max_lines,
+            max_errors=code.max_errors,
+            max_frames=code.max_frames,
+        ),
+        redact=lambda text: redactor.redact(text).text,
+    )
+
+
 def build_tool_registry(  # noqa: PLR0913 — the config, its event seams and what it reaches
     config: AppConfig,
     *,
@@ -4346,6 +4374,20 @@ def discovery_rules(plugins: Sequence[LoadedPlugin]) -> list[tuple[str, str, Dis
     ]
 
 
+def build_code_map(path: Path) -> dict[str, object]:
+    """WP-216: where each component's code is (snapshot directory, path in its image)."""
+    plugins = load_plugins()
+    declared = [(p.manifest.id, e) for p in plugins for e in p.manifest.provides.extractors]
+    found = code_map(snapshot_from_sources(path).files, declared)
+    return {
+        "v": 1,
+        "components": {
+            component: [{"directory": d, "container": c} for d, c in roots]
+            for component, roots in sorted(found.items())
+        },
+    }
+
+
 def build_system_graph(path: Path, pipeline: OnboardingPipeline | None) -> GraphBuild:
     """The system graph of a workspace (or a reference system): structured, then prose."""
     snapshot = snapshot_from_sources(path)
@@ -5537,6 +5579,7 @@ def onboard_graph(  # noqa: PLR0913 — the config, the workspace and the seams
 
         pipeline = OnboardingPipeline(config, provider=provider, decorate=cache)
     built = build_system_graph(workspace, pipeline)
+    Workspace(workspace).write_artifact(CODE_MAP, build_code_map(workspace))
     own = engine is None
     db = engine if engine is not None else make_engine(config.database.url.get_secret_value())
     tenant, now = config.tenant.id, clock or SystemClock()
