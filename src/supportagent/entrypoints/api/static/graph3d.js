@@ -43,14 +43,19 @@
   }
   readPalette();
 
-  function family(node) {
+  // the shape says what a node is; the colour says which family it belongs to
+  function shapeOf(node) {
     const id = node.id, kind = (node.kind || "").toLowerCase();
-    if (id.startsWith("service:") || id.startsWith("ui:") || kind === "service" || kind === "ui") return "service";
+    if (id.startsWith("ui:") || kind === "ui") return "ui";
+    if (id.startsWith("service:") || kind === "service") return "service";
     if (id.startsWith("job:") || kind === "job") return "job";
     if (/topic|queue|stream|channel/.test(kind) || id.startsWith("topic:")) return "topic";
-    if (/data|table|schema|store|bucket|cache|file|volume/.test(kind) || /^(table|database|schema|db):/.test(id)) return "data";
+    if (/^(table|schema):/.test(id)) return "table";
+    if (/data|table|schema|store|bucket|cache|file|volume/.test(kind) || /^(database|db):/.test(id)) return "database";
+    if (/runtime|host|container/.test(kind) || /^(host|runtime|container):/.test(id)) return "runtime";
     return "external";
   }
+  const FAMILY = { ui: "service", service: "service", job: "job", topic: "topic", table: "data", database: "data", runtime: "external", external: "external" };
 
   // --- the scene ---------------------------------------------------------------------
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -82,13 +87,88 @@
   }
   buildFloor();
 
-  const GEOMETRY = {
-    service: new THREE.SphereGeometry(1, 32, 20),
-    job: new THREE.OctahedronGeometry(1.25, 0),
-    data: new THREE.CylinderGeometry(0.95, 0.95, 1.5, 28),
-    topic: new THREE.TorusGeometry(0.9, 0.34, 14, 40),
-    external: new THREE.BoxGeometry(1.4, 1.4, 1.4),
+  // --- one small 3D icon per kind: body parts take the family colour, details the panel colour
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e3 = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1);
+  function part(geometry, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
+    m4.compose(new THREE.Vector3(x, y, z), q.setFromEuler(e3.set(rx, ry, rz)), one);
+    return geometry.clone().applyMatrix4(m4);
+  }
+  function merge(parts) { // one draw call per material, however many parts an icon has
+    const flat = parts.map((g) => (g.index ? g.toNonIndexed() : g));
+    const count = flat.reduce((sum, g) => sum + g.attributes.position.count, 0);
+    const position = new Float32Array(count * 3), normal = new Float32Array(count * 3);
+    let at = 0;
+    flat.forEach((g) => {
+      position.set(g.attributes.position.array, at);
+      normal.set(g.attributes.normal.array, at);
+      at += g.attributes.position.array.length;
+    });
+    const out = new THREE.BufferGeometry();
+    out.setAttribute("position", new THREE.BufferAttribute(position, 3));
+    out.setAttribute("normal", new THREE.BufferAttribute(normal, 3));
+    out.computeBoundingSphere();
+    return out;
+  }
+  function gear(teeth, outer, inner, hole, depth) {
+    const shape = new THREE.Shape();
+    const step = (Math.PI * 2) / teeth;
+    for (let i = 0; i < teeth; i++) {
+      const a = i * step;
+      const pts = [[a, inner], [a + step * 0.12, outer], [a + step * 0.45, outer], [a + step * 0.57, inner]];
+      pts.forEach(([t, r], j) => (i === 0 && j === 0 ? shape.moveTo : shape.lineTo).call(shape, Math.cos(t) * r, Math.sin(t) * r));
+    }
+    shape.closePath();
+    const axle = new THREE.Path();
+    axle.absarc(0, 0, hole, 0, Math.PI * 2, true);
+    shape.holes.push(axle);
+    const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 18 });
+    g.translate(0, 0, -depth / 2);
+    return g;
+  }
+  const box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+  const disc = (r, h, seg = 32) => new THREE.CylinderGeometry(r, r, h, seg);
+  const ball = (r) => new THREE.SphereGeometry(r, 20, 14);
+  const H = Math.PI / 2;
+  const MODELS = {
+    service: { // a server: three blades, each with a slot and a status light
+      body: [-0.62, 0, 0.62].map((y) => part(box(1.9, 0.52, 1.4), 0, y)),
+      detail: [-0.62, 0, 0.62].flatMap((y) => [part(box(0.9, 0.07, 0.04), -0.35, y, 0.71), part(ball(0.09), 0.62, y, 0.72)]),
+    },
+    ui: { // a screen on a stand
+      body: [part(box(2.1, 1.4, 0.16), 0, 0.3), part(box(0.2, 0.5, 0.12), 0, -0.62), part(box(1, 0.09, 0.55), 0, -0.9)],
+      detail: [part(box(1.86, 1.16, 0.04), 0, 0.32, 0.08)],
+    },
+    job: { // a gear: work that runs, on a schedule or on demand
+      body: [gear(9, 1.08, 0.82, 0.5, 0.42)],
+      detail: [part(new THREE.TorusGeometry(0.4, 0.1, 10, 28))],
+    },
+    database: { // the stacked discs everyone reads as a database
+      body: [-0.6, 0, 0.6].map((y) => part(disc(0.95, 0.5), 0, y)),
+      detail: [-0.3, 0.3].map((y) => part(disc(0.97, 0.08), 0, y)),
+    },
+    table: { // a sheet of rows and columns
+      body: [part(box(1.9, 1.5, 0.2)), part(box(1.9, 0.34, 0.24), 0, 0.58)],
+      detail: [0.12, -0.28].flatMap((y) => [part(box(1.82, 0.05, 0.24), 0, y)])
+        .concat([-0.3, 0.35].map((x) => part(box(0.05, 1.0, 0.24), x, -0.2))),
+    },
+    topic: { // a pipe carrying messages one way
+      body: [part(disc(0.42, 1.9, 24), -0.2, 0, 0, 0, 0, H), part(new THREE.ConeGeometry(0.62, 0.7, 24), 1.1, 0, 0, 0, 0, -H)],
+      detail: [-0.8, -0.3, 0.2].map((x) => part(disc(0.47, 0.16, 24), x, 0, 0, 0, 0, H)),
+    },
+    runtime: { // a container: where things run
+      body: [part(box(2.1, 1.05, 1.15))],
+      detail: [-0.78, -0.47, -0.16, 0.16, 0.47, 0.78].map((x) => part(box(0.06, 0.92, 1.19), x)),
+    },
+    external: { // a cloud: outside this system
+      body: [[0, 0.12, 0.72], [-0.72, -0.18, 0.5], [0.74, -0.16, 0.54], [0.32, 0.52, 0.5], [-0.34, 0.42, 0.46]]
+        .map(([x, y, r]) => part(ball(r), x, y)),
+      detail: [],
+    },
   };
+  const GEOMETRY = {};
+  Object.entries(MODELS).forEach(([k, m]) => {
+    GEOMETRY[k] = { body: merge(m.body), detail: m.detail.length ? merge(m.detail) : null };
+  });
   const ringGeometry = new THREE.TorusGeometry(1.75, 0.09, 8, 64);
 
   // --- data --------------------------------------------------------------------------
@@ -109,15 +189,23 @@
   const verb = (kind, out) => (out ? kind.replace(/_/g, " ") : INVERSE[kind] || kind.replace(/_/g, " ") + " (in)");
 
   function addNode(data) {
-    const fam = family(data);
+    const shape = shapeOf(data);
+    const fam = FAMILY[shape];
     const isKey = data.component;
-    const size = data.component ? 13 : 8;
-    const material = new THREE.MeshLambertMaterial({ color: palette[fam] });
-    if (data.status === "proposed") material.wireframe = true; // state is line form, not a fade
-    const mesh = new THREE.Mesh(GEOMETRY[fam], material);
+    const size = data.component ? 13 : 10;
+    const proposed = data.status === "proposed"; // state is line form, not a fade
+    const body = new THREE.MeshLambertMaterial({ color: palette[fam], wireframe: proposed });
+    const detail = new THREE.MeshLambertMaterial({ color: palette.panel, wireframe: proposed });
+    const mesh = new THREE.Group();
+    const bodyMesh = new THREE.Mesh(GEOMETRY[shape].body, body);
+    bodyMesh.userData.id = data.id;
+    mesh.add(bodyMesh);
+    if (GEOMETRY[shape].detail && !proposed) {
+      const detailMesh = new THREE.Mesh(GEOMETRY[shape].detail, detail);
+      detailMesh.userData.id = data.id;
+      mesh.add(detailMesh);
+    }
     mesh.scale.setScalar(size);
-    if (fam === "topic") mesh.rotation.x = Math.PI / 2;
-    mesh.userData.id = data.id;
     const halo = new THREE.Mesh(ringGeometry, new THREE.MeshBasicMaterial({ color: palette.seal }));
     halo.rotation.x = Math.PI / 2;
     halo.scale.setScalar(size);
@@ -145,7 +233,7 @@
     labelLayer.appendChild(label);
     const angle = Math.random() * Math.PI * 2, r = 60 + Math.random() * 120;
     nodes.set(data.id, {
-      data, fam, isKey, size, group, mesh, halo, pick, label,
+      data, fam, shape, isKey, size, group, mesh, body, detail, halo, pick, label,
       pos: new THREE.Vector3(Math.cos(angle) * r, (Math.random() - 0.5) * 60, Math.sin(angle) * r),
       vel: new THREE.Vector3(), shown: false, degree: 0,
     });
@@ -213,6 +301,8 @@
   function load(graph) {
     graph.nodes.forEach(addNode);
     graph.edges.forEach(addEdge);
+    const shapes = new Set([...nodes.values()].map((n) => n.shape));
+    root.querySelectorAll("[data-shape]").forEach((b) => (b.hidden = !shapes.has(b.dataset.shape)));
     const perNode = new Map();
     // One marker per part: its most pressing case (the server sends them most severe first).
     (graph.cases || []).forEach((c) => perNode.set(c.node, (perNode.get(c.node) || []).concat([c])));
@@ -275,8 +365,7 @@
     nodes.forEach((n, id) => {
       n.pick.visible = id === selected;
       const dim = focus && !focus.has(id);
-      n.mesh.material.opacity = dim ? 0.22 : 1;
-      n.mesh.material.transparent = !!dim;
+      [n.body, n.detail].forEach((m) => { m.opacity = dim ? 0.22 : 1; m.transparent = !!dim; });
       n.label.classList.toggle("selected", id === selected);
       n.label.classList.toggle("dim", !!dim);
     });
@@ -355,7 +444,12 @@
   }
 
   function place() {
-    nodes.forEach((n) => n.group.position.copy(n.pos));
+    nodes.forEach((n) => {
+      n.group.position.copy(n.pos);
+      // icons turn to the viewer, a little off square so their depth shows
+      n.mesh.rotation.y = Math.atan2(camera.position.x - n.pos.x, camera.position.z - n.pos.z) - 0.45;
+      n.mesh.scale.setScalar(n.size * (n.data.id === hovered ? 1.15 : 1));
+    });
     placePaths();
     edges.forEach((e) => {
       if (!e.shown) return;
@@ -572,7 +666,7 @@
     pointer.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
     ray.setFromCamera(pointer, camera);
     const meshes = [...nodes.values()].filter((n) => n.shown).map((n) => n.mesh);
-    const found = ray.intersectObjects(meshes, false)[0];
+    const found = ray.intersectObjects(meshes, true)[0];
     return found ? found.object.userData.id : null;
   }
   canvas.addEventListener("pointerdown", (ev) => { down = [ev.clientX, ev.clientY]; controls.autoRotate = false; });
@@ -635,7 +729,7 @@
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
     readPalette();
     buildFloor();
-    nodes.forEach((n) => { n.mesh.material.color.set(palette[n.fam]); n.halo.material.color.set(palette.seal); n.pick.material.color.set(palette.select); });
+    nodes.forEach((n) => { n.body.color.set(palette[n.fam]); n.detail.color.set(palette.panel); n.halo.material.color.set(palette.seal); n.pick.material.color.set(palette.select); });
     paths.forEach((p) => { p.marker.material.color.set(palette.seal); p.hop.material.color.set(palette.agent); });
     paintSelection();
   });
