@@ -119,7 +119,7 @@ It reads the system read-only, works out which plugins it needs, maps the system
 
 ### Going further
 
-- **Shadow → assisted:** once the shadow run's agreement is good enough (`/ui/stats`), set `mode: assisted` in `local/supportagent.yaml`. Raise `calibration.min_score` before you do this: the local install uses a trial floor of 0. See [docs/quickstart.md](docs/quickstart.md) and [ADR-0008](docs/adr/0008-assisted-mode-in-v0-1.md).
+- **Shadow → assisted:** once the shadow run's agreement is good enough (`/ui/stats`), set `mode: assisted` in `local/supportagent.yaml`. Raise `calibration.min_score` to 0.80 (prov., the example config's value) before you do this: the local install's trial floor of 0 turns the floor off, so every label routes, calibrated or not. The floor is per label and differs from the promotion gate ([CAP §4.7](docs/spec/CAPABILITIES.md#47-shadow-mode--trust-ramp-c16)). See [docs/quickstart.md](docs/quickstart.md) and [ADR-0008](docs/adr/0008-assisted-mode-in-v0-1.md).
 - **Read-only evidence for RCA** (logs, metrics, Postgres, Kubernetes, GitHub): add a `tools:` section to `local/supportagent.yaml`. [supportagent.example.yaml](supportagent.example.yaml) is the full reference.
 - **Your own stack:** skill packs, probes and lab scenarios. See [packs/README.md](packs/README.md) and the [extension walkthrough](docs/walkthroughs/wp-m09-disk-full.md).
 
