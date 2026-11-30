@@ -1,0 +1,1 @@
+{"latency_ms": 2812, "raw_text": "{\n  \"classification\": \"data/stale\",\n  \"severity\": \"P2\",\n  \"summary\": \"Sensor readings stopped arriving in the readings table at 05:12 while the database remains responsive to queries.\",\n  \"confidence\": 0.95\n}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 786, "tokens_out": 207}

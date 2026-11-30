@@ -1,0 +1,13 @@
+{
+  "cases": {
+    "celery-broker-lost-holdout": false,
+    "celery-broker-unreachable": true,
+    "celery-control": true,
+    "celery-task-errors": true,
+    "celery-worker-lost": true
+  },
+  "model_id": "qwen/qwen3.8-27b",
+  "pack": "celery",
+  "samples": 1,
+  "v": 1
+}

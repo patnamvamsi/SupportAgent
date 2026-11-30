@@ -1,0 +1,19 @@
+# One probe per hypothesis. Hypertable rows live in chunks under the
+# _timescaledb_internal schema, so inserts into any hypertable show up there in
+# postgres-exporter's pg_stat_user_tables. Job failures are the database's own log lines.
+probes:
+  tsdb_unreachable:
+    tool: metrics.query
+    args: {query: "max(1 - pg_up)"}
+    check: 'result.query.contains("pg_up") && result.count > 0 && double(result.max_value) >= 1.0'
+  tsdb_ingest_stopped:
+    tool: metrics.query
+    args: {query: 'sum(rate(pg_stat_user_tables_n_tup_ins{schemaname="_timescaledb_internal"}[15m]))'}
+    check: 'result.query.contains("_timescaledb_internal") && result.count > 0 && double(result.max_value) == 0.0'
+  tsdb_job_failing:
+    tool: logs.search
+    args:
+      query: '{service="{{service}}"} |~ "job [0-9]+"'
+      service: "$service.name"
+      window_min: 120
+    check: 'size(result.matches.filter(m, m.line.contains("threw an error") || m.line.contains("exiting with failure"))) >= 1'

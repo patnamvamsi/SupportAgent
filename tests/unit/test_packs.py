@@ -288,6 +288,7 @@ def test_existing_behaviour_unchanged_with_common_pack() -> None:
     config = _repo_config()
     packs = _pack_set(config)
     assert {p.id for p in packs.packs} == {
+        "celery",
         "common",
         "data-quality",
         "docker-compose",
@@ -299,9 +300,11 @@ def test_existing_behaviour_unchanged_with_common_pack() -> None:
         "oracle",
         "python-postgres",
         "rabbitmq",
+        "redis",
         "spark",
         "snowflake",
         "streamlit",
+        "timescaledb",
     }
     legacy = load_pack_set(
         taxonomy=Path(config.paths.taxonomy),

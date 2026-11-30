@@ -1,0 +1,32 @@
+# ADR-0015 §2 plugin manifest. Pinned in plugins/index.yaml. ADR-0016: data only.
+# ADR-0022 §3 (WP-214): TimescaleDB on Postgres. Evidence: metrics.query over
+# postgres-exporter (chunk inserts, pg_up) and logs.search (background jobs).
+id: timescaledb
+version: 0.1.0
+description: TimescaleDB on Postgres (ingest stopped, background jobs failing, unreachable).
+core_api: ">=1.0,<2"
+status: evaluated   # its pack passes its lab (packs/timescaledb/evals)
+provides:
+  pack: timescaledb
+  labels:
+    - {id: data/stale, description: "Data stops arriving or being refreshed: the newest rows, or the aggregates built from them, are older than they should be while the store is up."}
+  causes:
+    - {id: tsdb/unreachable, description: "The database is down or refuses connections, so nothing is written or read."}
+    - {id: tsdb/ingest_stopped, description: "Nothing inserts into the hypertables any more: the writer stopped or can't reach the database, which is itself fine."}
+    - {id: tsdb/job_failing, description: "A background job (continuous aggregate refresh, compression, retention) fails on every run, so aggregates go stale or chunks pile up."}
+  needs: [metrics.query, logs.search]
+  extractors:
+    # A Compose service running a TimescaleDB image is a TimescaleDB.
+    - match: "**/*compose*.y*ml"
+      format: yaml
+      rules:
+        - key: "^services\\.(?P<svc>[^.]+)\\.image$"
+          value: "(?i)(^|/)timescaledb(-ha)?(:|$)"
+          component: {id: "service:{svc}", kind: Service}
+          tech: [timescaledb]
+detectors:
+  min_score: 1.0
+  signals:
+    - {files: "**/*", contains: "(?i)create_hypertable|CREATE EXTENSION (IF NOT EXISTS )?timescaledb|time_bucket\\(", weight: 1.0}
+    - {files: "**/*compose*.y*ml", contains: "(?i)image:\\s*\\S*timescaledb", weight: 1.0}
+    - {incidents: "(?i)timescale|hypertable|continuous aggregate", min_share: 0.05, weight: 0.5}

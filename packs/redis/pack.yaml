@@ -1,0 +1,15 @@
+# ADR-0022 §3 (WP-214): Redis as a cache, broker or store. Data only.
+id: redis
+version: 0.1.0
+description: "Redis as a cache, broker or store: down, out of memory, refusing connections"
+applies_to:
+  stack: ["redis"]
+hypotheses: hypotheses.yaml
+preclass: preclass_rules.yaml
+runbooks: runbooks/
+probes: probes.yaml
+prompts: {classify: classify.md}
+plan_order: 10
+tools:
+  - metrics.query
+evals: evals/

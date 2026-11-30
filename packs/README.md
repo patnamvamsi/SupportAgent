@@ -11,6 +11,9 @@ A skill pack is one technology stack's failure knowledge (ADR-0011 §1). A catal
 | `kubernetes` | WP-O6a: image pulls, evictions and bad rollouts, 3 lab scenarios (1 held out). |
 | `nodejs`, `mongodb`, `rabbitmq` | ADR-0016, data only: the event loop and heap; unindexed queries, the pool and elections; backlogs and memory alarms. 11 lab scenarios (3 held out). `rabbitmq` adds the `messaging/backlog` label. |
 | `docker-compose` | ADR-0022, data only: containers down, crash loops, stalls (alive, silent) and host restarts, over `metrics.query` (cAdvisor, node-exporter) and `logs.search`; adds `runtime/down` and `runtime/stalled`. 6 lab scenarios (2 held out); live Qwen 5/6, no false causes. |
+| `redis` | ADR-0022 (WP-214), data only: down, out of memory (only where `maxmemory` is set), rejecting clients, over redis-exporter metrics; uses the core `database/*` labels. 5 lab scenarios (1 held out). |
+| `celery` | WP-214, data only: broker unreachable, worker processes killed (`WorkerLostError`), tasks raising on every run, from the worker's own logs; uses `batch/schedule` and `batch/failure`. 5 lab scenarios (1 held out). |
+| `timescaledb` | WP-214, data only: ingest into hypertable chunks stopped, background jobs failing (aggregate refresh, compression), unreachable; adds `data/stale`. 5 lab scenarios (1 held out). |
 | `spark`, `snowflake` | Placeholders: loaded and reported, never selected. |
 
 ## Manifest

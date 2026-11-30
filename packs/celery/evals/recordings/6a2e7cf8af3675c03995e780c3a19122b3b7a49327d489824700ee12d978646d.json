@@ -1,0 +1,1 @@
+{"latency_ms": 2729, "raw_text": "{\"classification\":\"queue/backlog\",\"severity\":\"P2\",\"summary\":\"Thumbnail generation jobs are backing up, causing users to wait minutes for previews.\",\"confidence\":0.88}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 1156, "tokens_out": 203}

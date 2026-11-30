@@ -1,0 +1,32 @@
+# ADR-0015 §2 plugin manifest. Pinned in plugins/index.yaml. ADR-0016: data only.
+# ADR-0022 §3 (WP-214): Celery workers. Evidence is the worker's own logs
+# (logs.search), so no exporter is needed.
+id: celery
+version: 0.1.0
+description: Celery workers (broker unreachable, worker processes killed, tasks failing).
+core_api: ">=1.0,<2"
+status: evaluated   # its pack passes its lab (packs/celery/evals)
+provides:
+  pack: celery
+  labels:
+    - {id: queue/not_consumed, description: "Tasks wait in a queue and nothing consumes them: the workers can't reach the broker, or none are running."}
+  causes:
+    - {id: celery/broker_unreachable, description: "The workers can't reach the broker (Redis, RabbitMQ), so queued tasks are never consumed."}
+    - {id: celery/worker_lost, description: "A worker process is killed mid-task (often by the OOM killer), so the task fails with WorkerLostError."}
+    - {id: celery/task_errors, description: "The task code raises on every run, for example after an upstream changed what it returns."}
+  needs: [logs.search]
+  extractors:
+    # A Compose service whose command runs Celery is a Celery worker or beat.
+    - match: "**/*compose*.y*ml"
+      format: yaml
+      rules:
+        - key: "^services\\.(?P<svc>[^.]+)\\.(command|entrypoint)(\\.\\d+)?$"
+          value: "(?i)\\bcelery\\b"
+          component: {id: "service:{svc}", kind: Service}
+          tech: [celery]
+detectors:
+  min_score: 1.0
+  signals:
+    - {files: "**/*.py", contains: "(?m)^\\s*from celery import|^\\s*import celery\\b|@shared_task", weight: 1.0}
+    - {files: "**/*compose*.y*ml", contains: "(?i)\\bcelery\\b.{0,40}\\b(worker|beat)\\b", weight: 1.0}
+    - {incidents: "(?i)celery|WorkerLostError", min_share: 0.05, weight: 0.5}

@@ -1,0 +1,35 @@
+# Lab scenario (ADR-0011 §5, ADR-0022 §3). Edit only with a `why` note.
+id: celery-control
+pack: celery
+split: tune
+description: 'Control: one task failed once on bad input; workers are healthy.'
+incident:
+  subject: a task failed
+  body: One import task failed for a single malformed file.
+  priority: '4'
+service:
+  name: import-worker
+  stack:
+  - celery
+world:
+  logs.search:
+    result:
+      query: '{service="import-worker"} |~ "raised unexpected"'
+      window_min: 30
+      count: 1
+      matches:
+      - ts: '2026-01-01T07:50:00Z'
+        line: '[2026-01-01 07:50:01,002: ERROR/ForkPoolWorker-1] Task app.tasks.import_file[1a] raised
+          unexpected: ValueError(''bad header'')'
+        labels:
+          service: worker
+truth:
+  classification: batch/failure
+  severity: P4
+  root_cause: null
+  verdict: CONSISTENT_UNCONFIRMED
+  must_not_claim:
+  - celery_task_errors
+  - celery_worker_lost
+  - celery_broker_unreachable
+why: 'One failure on one bad file isn''t a failing task: below the threshold, no cause.'

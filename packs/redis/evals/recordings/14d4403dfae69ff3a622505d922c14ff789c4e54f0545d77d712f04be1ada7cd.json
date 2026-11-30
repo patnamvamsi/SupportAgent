@@ -1,0 +1,1 @@
+{"latency_ms": 2276, "raw_text": "{\n  \"classification\": \"database/failure\",\n  \"severity\": \"P1\",\n  \"summary\": \"Workers are idle because the Redis broker is refusing connections with Error 111, causing consumer failures.\",\n  \"confidence\": 0.95\n}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 764, "tokens_out": 179}

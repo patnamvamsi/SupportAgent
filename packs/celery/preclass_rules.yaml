@@ -1,0 +1,7 @@
+# Deterministic signals: the first matching rule labels the case.
+version: 0.1.0
+rules:
+  - when: {body: "(?i)WorkerLostError|worker exited prematurely|raised unexpected"}
+    label: batch/failure
+  - when: {body: "(?i)consumer: cannot connect to|connection to broker lost"}
+    label: queue/not_consumed

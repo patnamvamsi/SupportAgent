@@ -1,0 +1,7 @@
+# Deterministic signals: the first matching rule labels the case.
+version: 0.1.0
+rules:
+  - when: {body: "(?i)(no new|stale|stopped arriving|hasn't updated|not updated).{0,40}(rows|data|prices|ticks|candles|metrics|aggregate)"}
+    label: data/stale
+  - when: {subject: "(?i)(data|rows|aggregate)s? (is |are )?stale|no new (rows|data)"}
+    label: data/stale

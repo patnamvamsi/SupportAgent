@@ -1,0 +1,13 @@
+{
+  "cases": {
+    "redis-control": true,
+    "redis-down": true,
+    "redis-down-after-restart": true,
+    "redis-memory-full": true,
+    "redis-rejecting-clients": true
+  },
+  "model_id": "qwen/qwen3.8-27b",
+  "pack": "redis",
+  "samples": 1,
+  "v": 1
+}

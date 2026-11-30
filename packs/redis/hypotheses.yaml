@@ -1,0 +1,7 @@
+# Causes for Redis. Down explains refused connections, so it is checked first.
+version: 0.1.0
+hypotheses:
+  - id: redis_down
+    excludes: [redis_memory_full, redis_rejecting_clients]
+  - id: redis_memory_full
+  - id: redis_rejecting_clients

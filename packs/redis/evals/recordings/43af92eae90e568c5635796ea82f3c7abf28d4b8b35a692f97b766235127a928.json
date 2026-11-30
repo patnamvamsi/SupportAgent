@@ -1,0 +1,1 @@
+{"latency_ms": 2832, "raw_text": "{\n  \"classification\": \"database/failure\",\n  \"severity\": \"P1\",\n  \"summary\": \"Login attempts are failing because the API cannot connect to session-cache Redis and is receiving connection refused errors.\",\n  \"confidence\": 0.95\n}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 763, "tokens_out": 206}

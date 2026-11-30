@@ -1,0 +1,1 @@
+{"latency_ms": 9213, "raw_text": "{\"classification\":\"database/saturation\",\"severity\":\"P1\",\"summary\":\"Producers are unable to enqueue new jobs because Redis is rejecting writes with OOM command not allowed when used memory exceeds maxmemory.\",\"confidence\":0.95}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 757, "tokens_out": 649}

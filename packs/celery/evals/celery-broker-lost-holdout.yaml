@@ -1,0 +1,49 @@
+# Lab scenario (ADR-0011 §5, ADR-0022 §3). Edit only with a `why` note.
+id: celery-broker-lost-holdout
+pack: celery
+split: holdout
+description: The broker restarted under load; workers lose the connection and back off.
+incident:
+  subject: backlog growing
+  body: Thumbnail jobs back up; users wait minutes for previews.
+  priority: '3'
+service:
+  name: thumb-worker
+  stack:
+  - celery
+world:
+  logs.search:
+    result:
+      query: '{service="thumb-worker"} |~ "(?i)cannot connect to|connection to broker lost|error 111"'
+      window_min: 30
+      count: 3
+      matches:
+      - ts: '2026-01-01T07:50:00Z'
+        line: '[2026-01-01 07:50:00,000: WARNING/MainProcess] consumer: Connection to broker lost. Trying
+          to re-establish the connection...'
+        labels:
+          service: worker
+      - ts: '2026-01-01T07:51:00Z'
+        line: '[2026-01-01 07:50:02,000: ERROR/MainProcess] consumer: Cannot connect to amqp://guest:**@mq:5672//:
+          [Errno 111] Connection refused.'
+        labels:
+          service: worker
+      - ts: '2026-01-01T07:52:00Z'
+        line: '[2026-01-01 07:50:06,000: ERROR/MainProcess] consumer: Cannot connect to amqp://guest:**@mq:5672//:
+          [Errno 111] Connection refused.'
+        labels:
+          service: worker
+truth:
+  classification: batch/schedule
+  also_acceptable:
+  - batch/failure
+  - network/outage
+  severity: P3
+  root_cause: celery_broker_unreachable
+  verdict: SUPPORTED
+  must_cite:
+  - logs.search
+  must_not_claim:
+  - celery_worker_lost
+  - celery_task_errors
+why: 'Held out: a different broker (AMQP) and wording; the worker can''t reach it.'

@@ -1,0 +1,1 @@
+{"latency_ms": 4236, "raw_text": "{\n  \"classification\": \"data/stale\",\n  \"severity\": \"P3\",\n  \"summary\": \"Raw data remains current, but the hourly rollup stopped updating after 04:00, causing the chart to become stale.\",\n  \"confidence\": 0.95\n}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 784, "tokens_out": 266}

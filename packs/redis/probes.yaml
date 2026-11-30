@@ -1,0 +1,17 @@
+# One probe per hypothesis, over redis-exporter metrics. The exporter's labels
+# vary by deployment, so the queries read every Redis it scrapes; a system with
+# several has one exporter per instance, labelled with the Compose `service`.
+probes:
+  redis_down:
+    tool: metrics.query
+    args: {query: "max(1 - redis_up)"}
+    check: 'result.query.contains("redis_up") && result.count > 0 && double(result.max_value) >= 1.0'
+  redis_memory_full:
+    tool: metrics.query
+    # Only where maxmemory is set: with none, the ratio would divide by zero.
+    args: {query: "max(redis_memory_used_bytes / (redis_memory_max_bytes > 0))"}
+    check: 'result.query.contains("redis_memory_max_bytes") && result.count > 0 && double(result.max_value) >= 0.95'
+  redis_rejecting_clients:
+    tool: metrics.query
+    args: {query: "max(increase(redis_rejected_connections_total[15m]))"}
+    check: 'result.query.contains("redis_rejected_connections") && double(result.max_value) > 0.0'

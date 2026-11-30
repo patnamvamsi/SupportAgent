@@ -1,0 +1,1 @@
+{"latency_ms": 4949, "raw_text": "{\n  \"classification\": \"batch/failure\",\n  \"severity\": \"P4\",\n  \"summary\": \"A single import task failed due to one malformed file, indicating an isolated batch task failure rather than a systemic outage.\",\n  \"confidence\": 0.85\n}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 1156, "tokens_out": 372}

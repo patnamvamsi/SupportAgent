@@ -1,0 +1,16 @@
+# Redis refuses its clients: is it down, or turning them away?
+id: runbook:redis-failure
+applies_when: {classification: database/failure}
+budget: {max_tool_calls: 2, max_tokens: 2000, max_hypotheses: 2}
+steps:
+  - id: redis-down
+    hypothesis: redis_down
+    tool: metrics.query
+    args: {query: "max(1 - redis_up)"}
+    check: 'result.query.contains("redis_up") && result.count > 0 && double(result.max_value) >= 1.0'
+    stop_if: true
+  - id: redis-rejecting
+    hypothesis: redis_rejecting_clients
+    tool: metrics.query
+    args: {query: "max(increase(redis_rejected_connections_total[15m]))"}
+    check: 'result.query.contains("redis_rejected_connections") && double(result.max_value) > 0.0'

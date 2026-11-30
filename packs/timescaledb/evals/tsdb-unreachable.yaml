@@ -1,0 +1,33 @@
+# Lab scenario (ADR-0011 §5, ADR-0022 §3). Edit only with a `why` note.
+id: tsdb-unreachable
+pack: timescaledb
+split: tune
+description: The database container exited; every writer and reader fails.
+incident:
+  subject: database errors
+  body: 'Services log: could not connect to server: Connection refused. Is the server running on host
+    "tsdb" and accepting TCP/IP connections on port 5432?'
+  priority: '1'
+service:
+  name: tsdb
+  stack:
+  - timescaledb
+world:
+  metrics.query:
+    result:
+      query: max(1 - pg_up)
+      series:
+      - labels: {}
+        value: 1.0
+      count: 1
+      max_value: 1.0
+truth:
+  classification: database/failure
+  severity: P1
+  root_cause: tsdb_unreachable
+  verdict: SUPPORTED
+  must_cite:
+  - metrics.query
+  must_not_claim:
+  - tsdb_ingest_stopped
+why: 'pg_up is 0: the exporter can''t reach the database.'

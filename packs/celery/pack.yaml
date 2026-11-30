@@ -1,0 +1,16 @@
+# ADR-0022 §3 (WP-214): Celery workers. Data only; evidence is the worker's own logs.
+id: celery
+version: 0.1.0
+description: "Celery workers: the broker unreachable, worker processes killed, tasks failing"
+applies_to:
+  stack: ["celery"]
+taxonomy: taxonomy.yaml
+hypotheses: hypotheses.yaml
+preclass: preclass_rules.yaml
+runbooks: runbooks/
+probes: probes.yaml
+prompts: {classify: classify.md}
+plan_order: 40
+tools:
+  - logs.search
+evals: evals/

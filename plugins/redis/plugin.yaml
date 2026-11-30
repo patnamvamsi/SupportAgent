@@ -1,0 +1,32 @@
+# ADR-0015 §2 plugin manifest. Pinned in plugins/index.yaml. ADR-0016: data only.
+# ADR-0022 §3 (WP-214): Redis as a cache, broker or store. Evidence comes from
+# metrics.query over redis-exporter (docker/observability/compose.exporters.yaml).
+id: redis
+version: 0.1.0
+description: Redis as a cache, broker or store (down, out of memory, refusing connections).
+core_api: ">=1.0,<2"
+status: evaluated   # its pack passes its lab (packs/redis/evals)
+provides:
+  pack: redis
+  causes:
+    - {id: redis/down, description: "Redis isn't running or can't be reached, so every client's connection is refused."}
+    - {id: redis/memory_full, description: "Redis reached maxmemory: with noeviction, writes fail with OOM; otherwise keys are evicted."}
+    - {id: redis/rejecting_clients, description: "Redis is at maxclients, often from a client leaking connections, and turns new ones away."}
+  needs: [metrics.query]
+  extractors:
+    # A Compose service running a Redis image is a Redis (the docker-compose
+    # plugin marks it a container; this names what runs in it).
+    - match: "**/*compose*.y*ml"
+      format: yaml
+      rules:
+        - key: "^services\\.(?P<svc>[^.]+)\\.image$"
+          value: "(?i)(^|/)(redis|redis-stack|valkey)(:|$)"
+          component: {id: "service:{svc}", kind: Service}
+          tech: [redis]
+detectors:
+  min_score: 1.0
+  signals:
+    - {files: "**/*compose*.y*ml", contains: "(?im)^\\s*image:\\s*\\S*(redis|valkey)\\b", weight: 1.0}
+    - {files: "**/*.py", contains: "(?m)^\\s*(import redis|from redis\\b)|redis://", weight: 1.0}
+    - {files: "**/package.json", contains: "\"(ioredis|redis)\"", weight: 1.0}
+    - {incidents: "(?i)redis", min_share: 0.05, weight: 0.5}

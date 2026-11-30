@@ -1,0 +1,16 @@
+# Redis is up but struggling: out of memory, or out of client slots?
+id: runbook:redis-saturation
+applies_when: {classification: database/saturation}
+budget: {max_tool_calls: 2, max_tokens: 2000, max_hypotheses: 2}
+steps:
+  - id: redis-memory
+    hypothesis: redis_memory_full
+    tool: metrics.query
+    args: {query: "max(redis_memory_used_bytes / (redis_memory_max_bytes > 0))"}
+    check: 'result.query.contains("redis_memory_max_bytes") && result.count > 0 && double(result.max_value) >= 0.95'
+    stop_if: true
+  - id: redis-rejecting
+    hypothesis: redis_rejecting_clients
+    tool: metrics.query
+    args: {query: "max(increase(redis_rejected_connections_total[15m]))"}
+    check: 'result.query.contains("redis_rejected_connections") && double(result.max_value) > 0.0'
