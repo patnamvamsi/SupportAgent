@@ -24,6 +24,7 @@ from supportagent.adapters.fakes.servicenow import FakeServiceNowHTTP, SyncASGIT
 from supportagent.adapters.files.eval_loader import load_yaml_document, load_yaml_records
 from supportagent.adapters.files.workspace import Workspace
 from supportagent.adapters.gitsource.reader import GitHubReader, path_matches, read_local
+from supportagent.app import ingest as ingest_module
 from supportagent.bootstrap import (
     ONBOARDING_DIR,
     IngestTransports,
@@ -249,6 +250,32 @@ def test_ingest_resumes_and_refreshes(tmp_path: Path) -> None:
         _shadow_config(), manifest, out, refresh=True, transports=transports, env=_ENV
     )
     assert {r.status for r in fresh} == {"read"}
+
+
+def test_a_reader_upgrade_rereads_its_sources_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # ADR-0026: the git reader started recording checkout directories; an upgraded
+    # instance re-reads its repositories once instead of waiting for them to age.
+    system = ONBOARDING_DIR / "system-a"
+    sn = _fake_servicenow(system)
+    transports = IngestTransports(
+        servicenow=SyncASGITransport(sn.app),
+        confluence=_fake_confluence(system),
+        github=_fake_github(system, "acme-payments"),
+    )
+    manifest = _manifest(system, tmp_path)
+    out = tmp_path / "ws"
+    ingest_system(_shadow_config(), manifest, out, transports=transports, env=_ENV)
+    monkeypatch.setattr(ingest_module, "_READER_VERSIONS", {"git": "next"})
+    upgraded = ingest_system(_shadow_config(), manifest, out, transports=transports, env=_ENV)
+    assert {r.source.split(":")[0]: r.status for r in upgraded} == {
+        "servicenow": "resumed",
+        "confluence": "resumed",
+        "git": "read",
+    }
+    again = ingest_system(_shadow_config(), manifest, out, transports=transports, env=_ENV)
+    assert {r.status for r in again} == {"resumed"}, "once"
 
 
 def test_the_incident_budget_is_reported_when_reached(tmp_path: Path) -> None:
