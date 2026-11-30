@@ -558,7 +558,7 @@ CREATE TABLE comms (                              -- the comms HISTORY / renderi
 - **Free text always needs per-send approval.** Any customer-facing body that contains text outside the template's allowlisted fields goes through a per-send `approval_id`.
 - **Customer comms are never grant-authorized (hard, not configurable).** The trigger's policy path rejects every customer-facing kind (§6.2, `test_customer_comm_never_by_policy_grant`). Customer-facing communication is a human decision: a human-approved plan with human-sourced field values, or a human-approved message.
 - **Internal and customer notes are different actions.** `work_note` is an internal work note on the ServiceNow record (the `work_notes` journal field, **not caller-visible**): T1, policy-allowable by default (§6.4). `customer_comment` is a caller-visible comment (the `comments` journal field): T2, never grant-authorized. `doctor` verifies the field mapping on the partner's instance (that `work_notes` is not exposed to the caller via portal configuration).
-- **Outbound DLP (v0.1 scope):** customer-facing templates render **only allowlisted fields**. LLM free text goes out **only as a human-edited draft** (per-send approval), never raw. Pattern-based DLP beyond the field allowlist is v0.2.
+- **Outbound DLP (v0.1 scope):** customer-facing templates render **only allowlisted fields**. LLM free text goes out **only as a human-edited draft** (per-send approval), never raw. **Pattern DLP (v0.2, WP-207):** the outbox executor, the last gate before a customer sees the bytes, scans every string in a customer-facing payload with the secret and card-number detectors (not email or phone: contact details are the approver's call). A hit blocks the send (`failed`, nothing sent), and the `send` event carries counts per detector class, never the text (`test_dlp_blocks_secret_in_customer_body`, `test_dlp_event_counts_only`).
 - **Approval fatigue is measured** (median approve time, percentage of one-click rubber-stamps). If it degrades, we know.
 
 ### 6.4 RBAC — identities are rows, grants live in the DB
@@ -899,7 +899,7 @@ automation_actors(tenant_id, sys_user, kind, confirmed_by→users)              
 | C1 triage | `redact` + `dedup` + `preclass` + `pipeline` (Loop A) + `routing` + `llm` |
 | C2 RCA | `rca` (Loop B) + `kb` (runbook YAML) + `tools` |
 | C3 correlation | cases linked by a shared recent change (`domain/code_history.shared_changes`, ADR-0026); `kb/graph` `similar` — v0.2 |
-| C4 comms engine | `comms` (plans as approved proposals; every send an `outbox` row) + field-allowlist DLP (pattern DLP v0.2) |
+| C4 comms engine | `comms` (plans as approved proposals; every send an `outbox` row) + field-allowlist DLP + pattern DLP in the outbox executor (WP-207) |
 | C5 duty loop | `comms/scheduler` (DB lease) + `enrich_page` / `page_recommended` (§14) |
 | C6 job re-run | `rca` (evidenced proposal) + `gate` + `tools` (airflow/gha) — **`cron` deferred** |
 | C7 service requests | `routing` (request rows) + `kb/catalog` + `outbox` — v0.3 (ADR-0022 §8) |

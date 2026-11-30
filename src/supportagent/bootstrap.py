@@ -126,7 +126,7 @@ from supportagent.adapters.llm.client import (
     SlotSpec,
     build_llm_client,
 )
-from supportagent.adapters.llm.detectors import built_in_detectors
+from supportagent.adapters.llm.detectors import built_in_detectors, outbound_detectors
 from supportagent.adapters.llm.prompts import PromptRegistry
 from supportagent.adapters.llm.redact import Redactor
 from supportagent.adapters.paging.noop import RoutedPaging
@@ -896,7 +896,14 @@ def build_outbox_executor(  # noqa: PLR0913 — config plus the injectable ports
         handlers=build_handlers(build_paging(config, transport=transport)),
         lease_s=outbox_claim_lease_s(config, clock=clock),
         send_budget_s=outbox_claim_budget_s(config, clock=clock),
+        dlp=_outbound_dlp(),
     )
+
+
+def _outbound_dlp() -> Callable[[str], Mapping[str, int]]:
+    """WP-207: secret and card detectors over customer-facing bodies, counts only."""
+    redactor = Redactor(detectors=outbound_detectors())
+    return lambda text: redactor.redact(text).counts_by_class
 
 
 def build_paging(
