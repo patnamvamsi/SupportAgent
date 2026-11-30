@@ -229,6 +229,7 @@ from supportagent.app.replay import ReplayService, ReplayView
 from supportagent.app.request_review import RequestReview, RequestView
 from supportagent.app.retention import RetentionService
 from supportagent.app.runbook_run import RunbookSteps, SopDocs
+from supportagent.app.runbook_versions import RunbookVersions
 from supportagent.app.setup import SetupService, expand_grant_requests
 from supportagent.app.shadow import ShadowInbound, ShadowRunner, import_history
 from supportagent.app.spend import SpendBreaker
@@ -304,7 +305,7 @@ from supportagent.domain.gaps import (
 from supportagent.domain.graph import EdgeFact, Fact, Layer, NodeFact, NodeKind, SystemGraph, build
 from supportagent.domain.ids import IdPrefix
 from supportagent.domain.incident_map import Catalogue, IncidentMap, PastIncident, catalogue
-from supportagent.domain.knowledge import DocChunk, KnowledgeIndex, chunk_document
+from supportagent.domain.knowledge import DocChunk, DocMeta, KnowledgeIndex, chunk_document
 from supportagent.domain.model.alert import AlertEvent
 from supportagent.domain.model.calibration import (
     CalibrationCountRow,
@@ -346,7 +347,7 @@ from supportagent.domain.signal_detectors import (
     with_enabled,
 )
 from supportagent.domain.slots import SLOT_VARIABLES, SlotName
-from supportagent.domain.sop import step_scope
+from supportagent.domain.sop import Sop, step_scope
 from supportagent.domain.tiers import Tier, TrustClass
 from supportagent.domain.trace import TraceContext
 from supportagent.entrypoints.api.context import ApiContext
@@ -373,6 +374,8 @@ from supportagent.entrypoints.worker.jobs import (
     RETENTION_SWEEP_LEASE,
     RUNBOOK_ADVANCE_INTERVAL_S,
     RUNBOOK_ADVANCE_LEASE,
+    RUNBOOK_MINE_INTERVAL_S,
+    RUNBOOK_MINE_LEASE,
     WEBHOOKS_DRAIN_INTERVAL_S,
     WEBHOOKS_DRAIN_LEASE,
     AutopilotJob,
@@ -386,6 +389,7 @@ from supportagent.entrypoints.worker.jobs import (
     rca_run,
     retention_sweep,
     runbook_advance,
+    runbook_mine,
     sync_poll,
     sync_poll_lease,
     webhooks_drain,
@@ -1301,6 +1305,7 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
     rca = config.rca
     llm = _build_llm(config, buffer, ids, clock, llm_provider)
     service_docs = build_knowledge_index(config, transport=transport)
+    versions = build_runbook_versions(config, engine=engine, clock=clock, ids=ids)
     service = RcaService(
         knowledge=build_rca_knowledge(config, tools.names),
         tools=tools,
@@ -1317,6 +1322,7 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
         readiness=_readiness_policy(config, uow, clock),
         code=_code_trail(config, tools, llm),
         deep_budget=DeepBudget(max_errors=rca.code.max_errors, max_tokens=rca.code.max_tokens),
+        runbooks=versions.active,
     )
     rows = [*config.routing, *([config.default] if config.default else [])]
     catalog = _catalog_view(config, engine, clock)
@@ -1345,7 +1351,7 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
             gate=gate,
             control=_container_control(config),
             catalog=catalog,
-            sops=_sop_docs(service_docs, clock),
+            sops=_sop_docs(service_docs, clock, versions),
             clock=clock,
             ids=ids,
             events=events,
@@ -1381,9 +1387,42 @@ def _container_control(config: AppConfig) -> ContainerControl | None:
     return None
 
 
-def _sop_docs(index: KnowledgeIndex | None, clock: Clock) -> SopDocs:
-    """The SOP docs as they are now, for a runbook's next step (ADR-0027)."""
-    return lambda: index.sop_docs(today=clock.now().date()) if index is not None else []
+def _sop_docs(
+    index: KnowledgeIndex | None, clock: Clock, versions: RunbookVersions | None = None
+) -> SopDocs:
+    """The SOP docs as they are now, deployed runbooks included (ADR-0027)."""
+
+    def docs() -> list[tuple[DocMeta, Sop, bool]]:
+        found = list(index.sop_docs(today=clock.now().date())) if index is not None else []
+        deployed = versions.active() if versions is not None else []
+        return found + [(meta, sop, False) for meta, sop in deployed]
+
+    return docs
+
+
+def build_runbook_versions(
+    config: AppConfig, *, engine: Engine, clock: Clock, ids: IdGenerator
+) -> RunbookVersions:
+    """ADR-0027 §2: distilled runbooks' drafts, deploys and rollbacks (``versions``)."""
+    probes: dict[str, bool] = {}
+
+    def compile_check(hypothesis: str) -> str | None:
+        # Every pack probe compiles its CEL against its tool's result schema at load.
+        if not probes:
+            knowledge = build_rca_knowledge(config, KNOWN_TOOL_SCHEMAS)
+            probes.update(dict.fromkeys(knowledge.probes, True))
+        if hypothesis not in probes:
+            return f"no pack probe with a compiled check for {hypothesis!r}"
+        return None
+
+    return RunbookVersions(
+        uow=SqlUnitOfWork(engine),
+        catalog=_catalog_view(config, engine, clock),
+        compile_check=compile_check,
+        clock=clock,
+        ids=ids,
+        tenant_id=config.tenant.id,
+    )
 
 
 def build_runbook_job(  # noqa: PLR0913 — config plus the worker's ports and seams
@@ -1413,7 +1452,11 @@ def build_runbook_job(  # noqa: PLR0913 — config plus the worker's ports and s
         gate=gate,
         control=control or _container_control(config),
         catalog=catalog,
-        sops=_sop_docs(build_knowledge_index(config, transport=transport), clock),
+        sops=_sop_docs(
+            build_knowledge_index(config, transport=transport),
+            clock,
+            build_runbook_versions(config, engine=engine, clock=clock, ids=ids),
+        ),
         clock=clock,
         ids=ids,
         events=events,
@@ -1509,7 +1552,13 @@ def _housekeeping_jobs(  # noqa: PLR0913 — the worker's shared ports
         alerts_days=config.retention.alerts_days,
         comms_days=config.retention.comms_days,
     )
+    versions = build_runbook_versions(config, engine=engine, clock=clock, ids=ids)
     return [
+        ScheduledJob(
+            name=RUNBOOK_MINE_LEASE,
+            interval_s=float(RUNBOOK_MINE_INTERVAL_S),
+            run=lambda: runbook_mine(run=lambda: len(versions.mine()), lease=lease, owner=owner),
+        ),
         ScheduledJob(
             name=PROPOSALS_EXPIRE_LEASE,
             interval_s=float(PROPOSALS_EXPIRE_INTERVAL_S),
@@ -3620,6 +3669,7 @@ def api_context_for(  # noqa: PLR0913 — every port the API needs, injectable f
     calibration_in_use: Callable[[], tuple[str, str]] | None = None,
     outcome_labels: Callable[[str | None], list[str]] | None = None,
     recovery_options: Callable[[str | None], RecoveryOptions] | None = None,
+    runbook_versions: Callable[[], RunbookVersions] | None = None,
     observed_steps: Callable[[Mapping[str, object]], list[RecoveryStep]] | None = None,
     flows: Callable[[], Mapping[str, Flow]] | None = None,
     trace: Callable[[str, str, str], tuple[TraceRun, TraceAnswer | None]] | None = None,
@@ -3774,6 +3824,7 @@ def api_context_for(  # noqa: PLR0913 — every port the API needs, injectable f
         recovery_options=recovery_options
         or (lambda service: RecoveryOptions(recovery_targets(catalog, service), checks=())),
         observed_steps=observed_steps,
+        runbook_versions=runbook_versions,
         flows=flows,
         trace=trace,
         schema=SqlSchemaProbe(engine, head=_head_revision()),
@@ -3829,6 +3880,9 @@ def build_api_context(
         calibration_in_use=lambda: calibration_source(config, engine, clock),
         outcome_labels=_outcome_labels(config, catalog),
         recovery_options=_recovery_options(config, catalog),
+        runbook_versions=lambda: build_runbook_versions(
+            config, engine=engine, clock=clock, ids=UlidIdGenerator()
+        ),
         observed_steps=_observed_steps(config, catalog, engine, key, clock),
         flows=lambda: {k: f for k, f in load_flows(config).items() if f.reviewed},
         validate_manifest=validate_manifest_text,

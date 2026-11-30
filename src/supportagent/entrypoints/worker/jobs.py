@@ -202,6 +202,16 @@ def runbook_advance(*, run: Callable[[], int], lease: Lease, owner: str) -> JobR
     return _leased(RUNBOOK_ADVANCE_LEASE, run, lease, owner, ttl_s=300)
 
 
+#: ADR-0027 §2 (WP-217): distil draft runbooks from recorded recoveries, hourly.
+RUNBOOK_MINE_LEASE = "runbook.mine"
+RUNBOOK_MINE_INTERVAL_S = 3600
+
+
+def runbook_mine(*, run: Callable[[], int], lease: Lease, owner: str) -> JobResult:
+    """Write a draft for each newly distilled runbook (a person deploys it)."""
+    return _leased(RUNBOOK_MINE_LEASE, run, lease, owner, ttl_s=600)
+
+
 #: 02 §7: ``proposals.expire`` every 60 s (BL-028).
 PROPOSALS_EXPIRE_LEASE = "proposals.expire"
 PROPOSALS_EXPIRE_INTERVAL_S = 60
@@ -416,6 +426,8 @@ __all__ = [
     "RETENTION_SWEEP_LEASE",
     "RUNBOOK_ADVANCE_INTERVAL_S",
     "RUNBOOK_ADVANCE_LEASE",
+    "RUNBOOK_MINE_INTERVAL_S",
+    "RUNBOOK_MINE_LEASE",
     "SYNC_POLL_LEASE_TTL_S",
     "WEBHOOKS_DRAIN_INTERVAL_S",
     "WEBHOOKS_DRAIN_LEASE",
@@ -433,6 +445,7 @@ __all__ = [
     "rca_run",
     "retention_sweep",
     "runbook_advance",
+    "runbook_mine",
     "sync_poll",
     "sync_poll_lease",
     "webhooks_drain",

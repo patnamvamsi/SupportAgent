@@ -18,6 +18,7 @@ from supportagent.app.queries import AdminQueries
 from supportagent.app.readiness_store import OnboardingStatusStore, ReadinessStore
 from supportagent.app.replay import ReplayView
 from supportagent.app.request_review import RequestReview
+from supportagent.app.runbook_versions import RunbookVersions
 from supportagent.app.setup import SetupService
 from supportagent.app.stats import StatsService
 from supportagent.app.trace_answer import TraceAnswer
@@ -79,6 +80,8 @@ class ApiContext:
     calibration_in_use: Callable[[], tuple[str, str]] | None = None
     #: ADR-0024: a service's taxonomy labels, which a ticketless case's outcome picks from.
     outcome_labels: Callable[[str | None], list[str]] | None = None
+    #: ADR-0027 §2: distilled runbooks, deployed and rolled back by a person.
+    runbook_versions: Callable[[], RunbookVersions] | None = None
     #: ADR-0027 §1: the services and checks a case's recovery steps may name.
     recovery_options: Callable[[str | None], RecoveryOptions] | None = None
     #: ADR-0027 §1: steps the agent observed while the case was open, as suggestions.

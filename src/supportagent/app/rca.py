@@ -40,7 +40,7 @@ per case.
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC
 from types import TracebackType
@@ -55,7 +55,13 @@ from supportagent.domain.auto import AutoEvidence
 from supportagent.domain.errors import CheckUnevaluated, DomainValidationError, ToolError
 from supportagent.domain.events import EventKind
 from supportagent.domain.ids import IdPrefix
-from supportagent.domain.knowledge import DocHit, DocScope, guidance_text, suggested_hypotheses
+from supportagent.domain.knowledge import (
+    DocHit,
+    DocMeta,
+    DocScope,
+    guidance_text,
+    suggested_hypotheses,
+)
 from supportagent.domain.model.action import ActionSpec
 from supportagent.domain.model.base import DomainModel
 from supportagent.domain.model.catalog import CatalogView, ServiceEntry
@@ -76,7 +82,7 @@ from supportagent.domain.rca_reduce import (
 )
 from supportagent.domain.readiness import NOT_READY_TAG, ReadinessPolicy
 from supportagent.domain.slots import SlotName
-from supportagent.domain.sop import MAX_SOP_STEPS, SopMatch, unique_steps
+from supportagent.domain.sop import MAX_SOP_STEPS, Sop, SopMatch, unique_steps
 from supportagent.domain.trace import TraceContext
 from supportagent.ports.checks import CompiledCheck
 from supportagent.ports.clock import Clock
@@ -368,6 +374,7 @@ class RcaService:
         readiness: ReadinessPolicy | None = None,
         code: CodeTrail | None = None,
         deep_budget: DeepBudget | None = None,
+        runbooks: Callable[[], Sequence[tuple[DocMeta, Sop]]] | None = None,
     ) -> None:
         self._kb = knowledge
         #: WP-216: follow logged errors into the component's code.
@@ -376,6 +383,8 @@ class RcaService:
         #: WP-O6b: a claim for a cause whose class isn't ready is never sendable.
         self._readiness = readiness
         self._docs = docs
+        #: ADR-0027 §2: the deployed (distilled, approved) recovery runbooks.
+        self._runbooks = runbooks
         self._doc_policy = doc_policy or DocPolicy()
         self._tools = tools
         self._llm = llm
@@ -511,15 +520,24 @@ class RcaService:
         return {e.step.step_id for e in evidence if not self._readiness.proven(e.step.hypothesis)}
 
     def _sop_steps(self, case: RcaCase, kb: Knowledge, hypothesis: str) -> list[SopMatch]:
-        """ADR-0014: steps of in-scope, fresh SOPs for the cause the tools supported."""
-        if self._docs is None:
-            return []
+        """ADR-0014: steps of in-scope, fresh SOPs for the cause the tools supported.
+
+        ADR-0027: a deployed runbook applies to its cause whatever the case's doc
+        spaces: a person approved it for exactly that.
+        """
+        found: list[SopMatch] = []
+        for meta, sop in self._runbooks() if self._runbooks is not None else ():
+            if hypothesis in sop.when:
+                found += [
+                    SopMatch(meta.doc_id, meta.title, meta.version, meta.url, sop.digest,
+                             hypothesis, step)
+                    for step in sop.steps
+                ]  # fmt: skip
         service = case.service
         spaces = kb.doc_spaces | frozenset(service.docs if service is not None else ())
-        if not spaces:
-            return []
-        scope = DocScope(spaces, service.name if service is not None else None, "internal")
-        found = self._docs.sops_for(hypothesis, scope, today=self._clock.now().date())
+        if self._docs is not None and spaces:
+            scope = DocScope(spaces, service.name if service is not None else None, "internal")
+            found += self._docs.sops_for(hypothesis, scope, today=self._clock.now().date())
         return unique_steps(found)[:MAX_SOP_STEPS]
 
     # -- docs (WP-M08) -------------------------------------------------------

@@ -1,0 +1,35 @@
+{% extends "layout.html" %}
+{% block title %}Runbooks{% endblock %}
+{% block content %}
+<h1>Distilled runbooks</h1>
+<p class="muted">Each draft comes from 3 or more real resolved cases with the same confirmed cause and the same recovery (drills and false alarms don't count, ADR-0027). It goes live only when a person deploys it, after its holdout check: newer cases it wasn't derived from, none sharing a training case's signature. A live runbook proposes its steps one at a time, each with its dry run, each waiting for approval.</p>
+{% for artifact, rows in versions | groupby("artifact") %}
+<h2><code>{{ artifact }}</code>{% if rows | selectattr("active") | list %} <span class="chip ok">live</span>{% endif %}</h2>
+<div class="table-wrap"><table>
+  <thead><tr><th>Version</th><th>Steps</th><th>Cases</th><th>Holdout check</th><th>State</th><th></th></tr></thead>
+  <tbody>{% for v in rows %}
+  <tr>
+    <td><code>{{ v.sha }}</code><br><span class="muted">{{ v.ts | date }}</span></td>
+    <td>{% for s in v.steps %}{{ s.kind | replace("service_", "") }} <code>{{ s.target }}</code>{% if s.verify %} <span class="muted">then {{ s.verify }}</span>{% endif %}{{ "<br>" | safe if not loop.last }}{% endfor %}</td>
+    <td>trained on {{ v.report.training | join(", ") }}{% if v.report.holdout %}<br><span class="muted">held out {{ v.report.holdout | join(", ") }}</span>{% endif %}</td>
+    <td>{% if v.problems %}{% for p in v.problems %}<span class="warn">{{ p }}</span>{{ "<br>" | safe if not loop.last }}{% endfor %}{% else %}<span class="chip ok">passed</span> {{ v.report.matched }} of {{ v.report.holdout | length }} matched{% endif %}</td>
+    <td>{% if v.active %}live, deployed by {{ v.approved_by }}{% elif v.approved_by %}deployed before{% else %}draft{% endif %}</td>
+    <td>
+      {% if not v.active and not v.problems %}
+      <form class="inline" method="post" action="/ui/runbooks/{{ v.id }}/deploy">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="primary">Deploy</button>
+      </form>
+      {% elif v.active %}
+      <form class="inline" method="post" action="/ui/runbooks/{{ v.id }}/rollback">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit">Roll back</button>
+      </form>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}</tbody>
+</table></div>
+{% else %}<p class="muted">No runbook distilled yet. One appears once three real cases with the same confirmed cause record the same recovery steps.</p>
+{% endfor %}
+{% endblock %}

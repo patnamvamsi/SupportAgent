@@ -294,6 +294,7 @@ All jobs run under a DB lease (`leases` table, 03 §2), so multiple replicas nev
 | `proposals.expire` | 60 s | v0.0 | Expire `pending_approval` proposals past their TTL |
 | `retention.sweep` | 1 h | v0.0 | Delete rows past retention (audit tables excluded) |
 | `comms.cadence` | 60 s | v0.1 | Render due plan updates (send, or draft under `human_owned`) |
+| `runbook.mine` | 1 h | v0.2 | ADR-0027 §2: distil a draft runbook (a `versions` row) for each cause and recovery recorded in 3 real resolved cases, with its holdout check; a person deploys it |
 | `runbook.advance` | 30 s | v0.2 | ADR-0027: verify each executed recovery step (its effect, then its `verify`), propose the next with a fresh dry run; a step not verified in 5 minutes fails and hands the case to a person (assisted mode) |
 | `llm.deprecation_check` | 24 h | v0.1 | Warn at T−90 days for pinned models |
 | `groups.close` | 5 min | v0.1 | Close idle case groups |
