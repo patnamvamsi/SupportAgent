@@ -39,7 +39,7 @@ def _parse_arch_table() -> dict[str, KindMeta]:
 
 def test_kind_meta_matches_arch_table() -> None:
     expected = _parse_arch_table()
-    assert len(expected) == 12
+    assert len(expected) == 16, "12 kinds (v0.0), then 4 system kinds (ADR-0027)"
     assert set(KIND_META) == set(expected)
     assert dict(KIND_META) == expected
     # Every ActionKind is covered, including the never-executable one.

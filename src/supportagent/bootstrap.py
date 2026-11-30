@@ -198,7 +198,7 @@ from supportagent.app.graph import ExtractionAnswer, GraphBuild, build_graph
 from supportagent.app.graph import vocabulary as graph_vocabulary
 from supportagent.app.graph_review import GraphReview
 from supportagent.app.grouping import GroupingService
-from supportagent.app.handlers import build_handlers
+from supportagent.app.handlers import build_handlers, build_system_handlers
 from supportagent.app.incident_map import IncidentsAnswer, map_incidents
 from supportagent.app.ingest import HistoryExport, IngestService, SourceReport
 from supportagent.app.lifecycle import LifecycleService
@@ -228,6 +228,7 @@ from supportagent.app.readiness_store import OnboardingStatusStore, ReadinessSto
 from supportagent.app.replay import ReplayService, ReplayView
 from supportagent.app.request_review import RequestReview, RequestView
 from supportagent.app.retention import RetentionService
+from supportagent.app.runbook_run import RunbookSteps, SopDocs
 from supportagent.app.setup import SetupService, expand_grant_requests
 from supportagent.app.shadow import ShadowInbound, ShadowRunner, import_history
 from supportagent.app.spend import SpendBreaker
@@ -370,6 +371,8 @@ from supportagent.entrypoints.worker.jobs import (
     RCA_RUN_LEASE,
     RETENTION_SWEEP_INTERVAL_S,
     RETENTION_SWEEP_LEASE,
+    RUNBOOK_ADVANCE_INTERVAL_S,
+    RUNBOOK_ADVANCE_LEASE,
     WEBHOOKS_DRAIN_INTERVAL_S,
     WEBHOOKS_DRAIN_LEASE,
     AutopilotJob,
@@ -382,6 +385,7 @@ from supportagent.entrypoints.worker.jobs import (
     proposals_expire,
     rca_run,
     retention_sweep,
+    runbook_advance,
     sync_poll,
     sync_poll_lease,
     webhooks_drain,
@@ -433,6 +437,7 @@ from supportagent.evals.scoring import CaseRun
 from supportagent.evals.trace_lab import TraceGates, TraceOutcome, TraceScenario, TraceSuite
 from supportagent.ports.access import AccessVerifier
 from supportagent.ports.clock import Clock
+from supportagent.ports.control import ContainerControl
 from supportagent.ports.diagnostics import AutomationActorStore, DiscoveryProbe, ProbeRows
 from supportagent.ports.events import EventSink
 from supportagent.ports.identity import IdentityProvider
@@ -898,6 +903,7 @@ def build_outbox_executor(  # noqa: PLR0913 — config plus the injectable ports
         lease_s=outbox_claim_lease_s(config, clock=clock),
         send_budget_s=outbox_claim_budget_s(config, clock=clock),
         dlp=_outbound_dlp(),
+        system_handlers=build_system_handlers(_container_control(config)),
     )
 
 
@@ -1294,6 +1300,7 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
     )
     rca = config.rca
     llm = _build_llm(config, buffer, ids, clock, llm_provider)
+    service_docs = build_knowledge_index(config, transport=transport)
     service = RcaService(
         knowledge=build_rca_knowledge(config, tools.names),
         tools=tools,
@@ -1305,7 +1312,7 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
         freeze=rca.freeze,
         max_claims=rca.max_claims,
         entail_budget_s=rca.entail_budget_s,
-        docs=build_knowledge_index(config, transport=transport),
+        docs=service_docs,
         doc_policy=doc_policy(config),
         readiness=_readiness_policy(config, uow, clock),
         code=_code_trail(config, tools, llm),
@@ -1332,6 +1339,21 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
         if config.mode == "assisted"
         else None
     )
+    runbooks = (
+        RunbookSteps(
+            uow=uow,
+            gate=gate,
+            control=_container_control(config),
+            catalog=catalog,
+            sops=_sop_docs(service_docs, clock),
+            clock=clock,
+            ids=ids,
+            events=events,
+            tenant_id=config.tenant.id,
+        )
+        if gate is not None
+        else None
+    )
     return RcaJob(
         uow=uow,
         service=service,
@@ -1339,6 +1361,7 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
         buffer=buffer,
         events=events,
         gate=gate,
+        runbooks=runbooks,
         lite_routes=lite_route_ids({row.id: row.rca for row in rows}),
         default_budget=RcaBudget(
             max_tool_calls=rca.max_tool_calls,
@@ -1350,6 +1373,52 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
         tenant_id=config.tenant.id,
         # WP-O6c: in shadow, a class that isn't ready is proven on its live incidents
         prove_live=config.mode == "shadow",
+    )
+
+
+def _container_control(config: AppConfig) -> ContainerControl | None:
+    """ADR-0027 §4: the bound container control credential (none bound yet: WP-218)."""
+    return None
+
+
+def _sop_docs(index: KnowledgeIndex | None, clock: Clock) -> SopDocs:
+    """The SOP docs as they are now, for a runbook's next step (ADR-0027)."""
+    return lambda: index.sop_docs(today=clock.now().date()) if index is not None else []
+
+
+def build_runbook_job(  # noqa: PLR0913 — config plus the worker's ports and seams
+    config: AppConfig,
+    *,
+    engine: Engine,
+    master_key: bytes,
+    clock: Clock,
+    ids: IdGenerator,
+    transport: httpx.BaseTransport | None = None,
+    control: ContainerControl | None = None,
+) -> RunbookSteps:
+    """``runbook.advance`` (ADR-0027): verify each executed step, then propose the next."""
+    rca = build_rca_job(
+        config, engine=engine, master_key=master_key, clock=clock, ids=ids, transport=transport
+    )
+    uow = SqlUnitOfWork(engine)
+    events = _event_sink(uow, master_key, clock)
+    catalog = _catalog_view(config, engine, clock)
+    gate = GateService(
+        uow=uow, clock=clock, ids=ids, events=events, catalog=catalog,
+        ttl=timedelta(hours=config.proposals.ttl_hours),
+        outbox=OutboxWriter(uow=uow, repo=OutboxRepo(uow), ids=ids),
+    )  # fmt: skip
+    return RunbookSteps(
+        uow=uow,
+        gate=gate,
+        control=control or _container_control(config),
+        catalog=catalog,
+        sops=_sop_docs(build_knowledge_index(config, transport=transport), clock),
+        clock=clock,
+        ids=ids,
+        events=events,
+        tenant_id=config.tenant.id,
+        probe=rca.check_now,
     )
 
 
@@ -1382,7 +1451,15 @@ def _assisted_jobs(  # noqa: PLR0913 — the worker's shared ports
         master_key=key,
     )
     job_lease_s = outbox_claim_lease_s(config, clock=clock)
+    runbooks = build_runbook_job(
+        config, engine=engine, master_key=key, clock=clock, ids=ids, transport=transport
+    )
     return [
+        ScheduledJob(
+            name=RUNBOOK_ADVANCE_LEASE,
+            interval_s=float(RUNBOOK_ADVANCE_INTERVAL_S),
+            run=lambda: runbook_advance(run=runbooks.advance, lease=lease, owner=owner),
+        ),
         ScheduledJob(
             name=OUTBOX_EXECUTE_LEASE,
             interval_s=float(OUTBOX_EXECUTE_INTERVAL_S),

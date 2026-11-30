@@ -11,12 +11,21 @@ from collections.abc import Callable
 from datetime import date
 from typing import Literal
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from supportagent.domain.kinds import ActionKind
 from supportagent.domain.knowledge import DocMeta
 from supportagent.domain.model.base import DomainModel
-from supportagent.domain.sop import MAX_NOTE_CHARS, MAX_SOP_STEPS, SOP_KINDS, Sop, SopStep
+from supportagent.domain.sop import (
+    MAX_NOTE_CHARS,
+    MAX_SOP_STEPS,
+    RECOVERY_SOP_KINDS,
+    SOP_KINDS,
+    VERIFY_ALERT_RESOLVED,
+    VERIFY_CHECK_PREFIX,
+    Sop,
+    SopStep,
+)
 
 _ID = r"^[a-z][a-z0-9_]*$"
 _HYPOTHESIS = re.compile(_ID)
@@ -26,6 +35,9 @@ class SopStepMatter(DomainModel):
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,40}$")
     kind: ActionKind
     note: str = Field(min_length=1, max_length=MAX_NOTE_CHARS)
+    #: ADR-0027: a recovery step's catalog service, and its extra verification.
+    target: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{1,62}$")
+    verify: str | None = None
 
     @field_validator("kind", mode="before")
     @classmethod
@@ -34,10 +46,33 @@ class SopStepMatter(DomainModel):
             kind = ActionKind(str(value))
         except ValueError:
             raise ValueError(f"unknown action kind {value!r}") from None  # noqa: TRY003
-        if kind not in SOP_KINDS:
-            allowed = ", ".join(sorted(k.value for k in SOP_KINDS))
-            raise ValueError(f"an SOP step may propose only {allowed} (ADR-0014)")  # noqa: TRY003
+        if kind not in SOP_KINDS | RECOVERY_SOP_KINDS:
+            allowed = ", ".join(sorted(k.value for k in SOP_KINDS | RECOVERY_SOP_KINDS))
+            raise ValueError(  # noqa: TRY003
+                f"an SOP step may propose only {allowed} (ADR-0014, ADR-0027)"
+            )
         return kind
+
+    @field_validator("verify")
+    @classmethod
+    def _verify(cls, value: str | None) -> str | None:
+        if value is None or value == VERIFY_ALERT_RESOLVED:
+            return value
+        hypothesis = value.removeprefix(VERIFY_CHECK_PREFIX)
+        if value.startswith(VERIFY_CHECK_PREFIX) and _HYPOTHESIS.match(hypothesis):
+            return value
+        raise ValueError(  # noqa: TRY003
+            f"verify is {VERIFY_ALERT_RESOLVED!r} or 'check:<hypothesis>', not {value!r}"
+        )
+
+    @model_validator(mode="after")
+    def _target_for_recovery(self) -> SopStepMatter:
+        recovery = self.kind in RECOVERY_SOP_KINDS
+        if recovery and self.target is None:
+            raise ValueError(f"step {self.id}: a recovery step names its target service")  # noqa: TRY003
+        if not recovery and (self.target is not None or self.verify is not None):
+            raise ValueError(f"step {self.id}: a note step has no target or verify")  # noqa: TRY003
+        return self
 
 
 class SopMatter(DomainModel):
@@ -65,7 +100,9 @@ class SopMatter(DomainModel):
     def sop(self, redact: Callable[[str], str]) -> Sop:
         return Sop(
             when=tuple(self.when),
-            steps=tuple(SopStep(s.id, s.kind, redact(s.note)) for s in self.steps),
+            steps=tuple(
+                SopStep(s.id, s.kind, redact(s.note), s.target, s.verify) for s in self.steps
+            ),
         )
 
 

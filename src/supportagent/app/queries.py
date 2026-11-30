@@ -102,6 +102,8 @@ class CaseView:
     comms: list[dict[str, object]] = field(default_factory=list)
     #: C3 (ADR-0026): other cases whose code evidence names a recent commit this one's does.
     linked: list[dict[str, object]] = field(default_factory=list)
+    #: ADR-0027: the case's recovery runbook steps, oldest first.
+    runbook: list[dict[str, object]] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -115,6 +117,7 @@ class CaseView:
             "rca": self.rca,
             "comms": self.comms,
             "linked": self.linked,
+            "runbook": self.runbook,
         }
 
 
@@ -256,6 +259,7 @@ class AdminQueries:
                     {"trace": row["trace_id"], "tenant": self._tenant},
                 )
             }
+            runbook = self._runbook(conn, case_id)
         case = {k: v for k, v in dict(row).items() if k != "decision_json"}
         raw = row["decision_json"]
         decision = json.loads(raw) if raw else None
@@ -271,7 +275,32 @@ class AdminQueries:
             rca=rca,
             comms=[{k: v for k, v in c.items() if k != "body_json"} for c in comms],
             linked=self._linked(case_id, rca),
+            runbook=runbook,
         )
+
+    def _runbook(self, conn: sa.Connection, case_id: str) -> list[dict[str, object]]:
+        rows = conn.execute(
+            sa.text(
+                "SELECT rs.step_id, rs.sop_doc, rs.proposal_id, rs.status, rs.reason, "
+                "p.action_kind, p.payload_json, p.status AS proposal_status FROM runbook_steps rs "
+                "JOIN proposals p ON p.id = rs.proposal_id "
+                "WHERE rs.tenant_id = :t AND rs.case_id = :c ORDER BY rs.created_ts, rs.id"
+            ),
+            {"t": self._tenant, "c": case_id},
+        ).mappings()
+        out: list[dict[str, object]] = []
+        for row in rows:
+            dry = json.loads(row["payload_json"]).get("dry_run") or {}
+            out.append(
+                {k: row[k] for k in ("step_id", "sop_doc", "proposal_id", "status", "reason")}
+                | {
+                    "kind": row["action_kind"],
+                    "proposal_status": row["proposal_status"],
+                    "operation": dry.get("operation"),
+                    "container": dry.get("container"),
+                }
+            )
+        return out
 
     def _linked(self, case_id: str, rca: Mapping[str, object] | None) -> list[dict[str, object]]:
         """C3: cases sharing a recent change with this one. Information only: each

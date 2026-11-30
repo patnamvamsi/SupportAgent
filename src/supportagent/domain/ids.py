@@ -20,6 +20,7 @@ class IdPrefix(StrEnum):
     SHADOW = "shdw"
     FEEDBACK = "fb"
     VERSION = "ver"
+    RUNBOOK_STEP = "rbs"
     RCA = "rca"
     TRACE = "tr"
 

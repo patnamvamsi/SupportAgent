@@ -110,6 +110,8 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 # deleted first, in their own children-first order (outbox → comms_plans →
 # approvals → policy_grants → proposals).
 _RESET_ORDER: tuple[str, ...] = (
+    # 0027 (WP-217): runbook_steps references proposals and cases.
+    "runbook_steps",
     "onboarding_requests",
     "onboarding_readiness",
     "onboarding_status",

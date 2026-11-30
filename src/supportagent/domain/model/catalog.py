@@ -37,6 +37,9 @@ class ServiceEntry(DomainModel):
     k8s_selector: str | None = None
     #: WP-M08: the knowledge spaces this service's docs live in.
     docs: list[str] = Field(default_factory=list)
+    #: ADR-0027: the container the write credential's proxy knows this service by
+    #: (``restart``/``stop``/``start``). None: no container action targets it.
+    container: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 
 
 class Catalog(DomainModel):

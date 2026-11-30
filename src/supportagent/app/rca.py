@@ -620,6 +620,21 @@ class RcaService:
 
     # -- steps ---------------------------------------------------------------
 
+    def check_now(self, case: RcaCase, hypothesis: str) -> bool | None:
+        """ADR-0027: run ``hypothesis``'s pack probe now (``None``: it couldn't run).
+
+        A recovery step's verification: the cause's check no longer holding.
+        Audited like any RCA step, on the case's trace.
+        """
+        probe = self._kb.for_case(case).probes.get(hypothesis)
+        if probe is None:
+            return None
+        spec, check = probe
+        step = PlanStep(f"verify-{hypothesis}", hypothesis, spec.tool, spec.args, check)
+        trace = TraceContext(case.tenant_id, case.trace_id, f"verify_{case.id}")
+        found = self._run_step(case, step, Budget(max_tool_calls=1), trace)
+        return found.step.ok if found.step.ran else None
+
     def _run_step(
         self, case: RcaCase, step: PlanStep, budget: Budget, trace: TraceContext
     ) -> Evidence:
@@ -812,6 +827,12 @@ _CANDIDATES = (
     "AND (o.opened_ts < c.opened_ts OR (o.opened_ts = c.opened_ts AND o.id < c.id))) "
     "ORDER BY c.opened_ts, c.id"
 )
+_ONE_CASE = (
+    "SELECT c.id, c.trace_id, c.service, c.classification, c.severity, c.origin, "
+    "c.opened_ts, c.decision_json, c.external_id, d.text AS summary FROM cases c "
+    "LEFT JOIN kb_docs d ON d.tenant_id = c.tenant_id AND d.ref = c.id "
+    "WHERE c.tenant_id = :t AND c.id = :c"
+)
 _INSERT = (
     "INSERT INTO rca_artifacts (id, tenant_id, case_id, outcome, artifact_json, created_ts) "
     "VALUES (:id, :t, :c, :o, :a, :ts)"
@@ -835,6 +856,14 @@ class _Gate(Protocol):
         *,
         evidence: AutoEvidence | None = None,
     ) -> Proposal | Skipped: ...
+
+
+class _Runbooks(Protocol):
+    """``RunbookSteps.start`` (ADR-0027): joins the artifact's unit of work."""
+
+    def start(
+        self, case_id: str, trace_id: str, matches: Sequence[SopMatch], artifact_id: str
+    ) -> int: ...
 
 
 class RcaJob:
@@ -863,12 +892,15 @@ class RcaJob:
         max_per_run: int = 10,
         gate: _Gate | None = None,
         prove_live: bool = False,
+        runbooks: _Runbooks | None = None,
     ) -> None:
         if prove_live and gate is not None:
             raise ValueError("prove_live is shadow mode's: a gate would propose from it")  # noqa: TRY003
         self._uow = uow
         self._gate = gate
         self._prove = prove_live
+        #: ADR-0027: the recovery steps of the SOPs that apply, one at a time.
+        self._runbooks = runbooks
         self._service = service
         self._services = {s.name: s for s in catalog.services}
         self._buffer = buffer
@@ -895,23 +927,41 @@ class RcaJob:
                 unready = self._prove and decision.get("reason") in PROVE_LIVE_REASONS
                 if not (lite or unready):
                     continue
-                out.append(
-                    RcaCase(
-                        id=str(row["id"]),
-                        tenant_id=self._tenant,
-                        trace_id=str(row["trace_id"]),
-                        service=self._services.get(row["service"] or ""),
-                        classification=row["classification"],
-                        severity=row["severity"],
-                        origin=str(row["origin"]),
-                        opened_ts=int(row["opened_ts"]),
-                        summary=str(row["summary"] or "")[:_SUMMARY_CHARS],
-                        external_id=row["external_id"],
-                    )
-                )
+                out.append(self._case(row))
                 if len(out) >= self._max:
                     break
         return out
+
+    def _case(self, row: sa.RowMapping) -> RcaCase:
+        return RcaCase(
+            id=str(row["id"]),
+            tenant_id=self._tenant,
+            trace_id=str(row["trace_id"]),
+            service=self._services.get(row["service"] or ""),
+            classification=row["classification"],
+            severity=row["severity"],
+            origin=str(row["origin"]),
+            opened_ts=int(row["opened_ts"]),
+            summary=str(row["summary"] or "")[:_SUMMARY_CHARS],
+            external_id=row["external_id"],
+        )
+
+    def check_now(self, case_id: str, hypothesis: str) -> bool | None:
+        """ADR-0027: ``hypothesis``'s probe on an open case, now (its events recorded)."""
+        with self._uow:
+            row = (
+                self._uow.connection.execute(sa.text(_ONE_CASE), {"t": self._tenant, "c": case_id})
+                .mappings()
+                .first()
+            )
+            if row is None:
+                return None
+            self._buffer.drain()
+            holds = self._service.check_now(self._case(row), hypothesis)
+            for event in self._buffer.drain():
+                self._events.append(event)
+            self._uow.commit()
+        return holds
 
     def run_once(self) -> int:
         done = 0
@@ -939,6 +989,10 @@ class RcaJob:
                 },
             )
             pending, auto = self._propose_sop_steps(case, artifact, artifact_id)
+            if self._gate is not None and self._runbooks is not None and artifact.sop_steps:
+                pending += self._runbooks.start(
+                    case.id, case.trace_id, artifact.sop_steps, artifact_id
+                )
             self._enrich_page(case, artifact, pending, auto)
             self._uow.commit()
         return artifact_id

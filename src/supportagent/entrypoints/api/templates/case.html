@@ -175,6 +175,22 @@
   </li>
 </ol>
 
+{% if c.runbook %}
+<h2>Recovery runbook</h2>
+<p class="muted">One step at a time (ADR-0027): each waits for a person, runs only if the state still matches its dry run, and must be verified before the next is proposed.</p>
+<div class="table-wrap"><table>
+  <thead><tr><th>Step</th><th>Operation</th><th>Approval</th><th>Result</th></tr></thead>
+  <tbody>{% for r in c.runbook %}
+  <tr>
+    <td><a href="/ui/proposals/{{ r.proposal_id }}">{{ r.sop_doc }}/{{ r.step_id }}</a></td>
+    <td><strong>{{ r.operation or r.kind }}</strong> <code>{{ r.container }}</code></td>
+    <td>{{ r.proposal_status | replace("_", " ") }}</td>
+    <td>{% if r.status == "verified" %}<span class="chip ok">verified</span>{% elif r.status == "proposed" %}<span class="muted">waiting</span>{% else %}<span class="chip">{{ r.status }}</span>{% endif %}{% if r.reason %}<br><span class="muted">{{ r.reason }}</span>{% endif %}</td>
+  </tr>
+  {% endfor %}</tbody>
+</table></div>
+{% endif %}
+
 <h2>SOP auto mode</h2>
 {% if auto %}
 <p class="muted">Each SOP step an auto grant was checked against: what it read, and whether it sent without a per-action approval. A sent note can be retracted: the retraction waits for an approval.</p>

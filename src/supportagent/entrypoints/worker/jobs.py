@@ -192,6 +192,16 @@ def comms_cadence(*, run: Callable[[], int], lease: Lease, owner: str) -> JobRes
     return _leased(COMMS_CADENCE_LEASE, run, lease, owner, ttl_s=300)
 
 
+#: ADR-0027 (WP-217): follow each proposed recovery step, verify it, propose the next.
+RUNBOOK_ADVANCE_LEASE = "runbook.advance"
+RUNBOOK_ADVANCE_INTERVAL_S = 30
+
+
+def runbook_advance(*, run: Callable[[], int], lease: Lease, owner: str) -> JobResult:
+    """Verify executed recovery steps and propose the next (ADR-0027 §3)."""
+    return _leased(RUNBOOK_ADVANCE_LEASE, run, lease, owner, ttl_s=300)
+
+
 #: 02 §7: ``proposals.expire`` every 60 s (BL-028).
 PROPOSALS_EXPIRE_LEASE = "proposals.expire"
 PROPOSALS_EXPIRE_INTERVAL_S = 60
@@ -404,6 +414,8 @@ __all__ = [
     "RCA_RUN_LEASE",
     "RETENTION_SWEEP_INTERVAL_S",
     "RETENTION_SWEEP_LEASE",
+    "RUNBOOK_ADVANCE_INTERVAL_S",
+    "RUNBOOK_ADVANCE_LEASE",
     "SYNC_POLL_LEASE_TTL_S",
     "WEBHOOKS_DRAIN_INTERVAL_S",
     "WEBHOOKS_DRAIN_LEASE",
@@ -420,6 +432,7 @@ __all__ = [
     "proposals_expire",
     "rca_run",
     "retention_sweep",
+    "runbook_advance",
     "sync_poll",
     "sync_poll_lease",
     "webhooks_drain",
