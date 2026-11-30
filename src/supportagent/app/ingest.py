@@ -79,6 +79,9 @@ class _Workspace(Protocol):
 
 #: How long a source read stays current, by kind.
 MAX_AGE_S: Mapping[str, int] = {"git": 3600, "confluence": 86_400, "tickets": 86_400}
+#: Bumped when a reader records something new, so an upgrade re-reads each source once
+#: (git 2, ADR-0026: each local checkout's directory, for line history).
+_READER_VERSIONS: Mapping[str, str] = {"git": "2"}
 
 
 def _spec(*parts: object) -> str:
@@ -142,7 +145,10 @@ class IngestService:
         for source in manifest.sources.git:
             name = f"git:{source.repo}"
             spec = _spec(
-                source.model_dump(exclude={"token"}), budget.max_files, budget.max_file_bytes
+                source.model_dump(exclude={"token"}),
+                budget.max_files,
+                budget.max_file_bytes,
+                _READER_VERSIONS["git"],
             )
             step = partial(self._repos, source, manifest)
             reports.append(self._once(name, "git", spec, done, step))
