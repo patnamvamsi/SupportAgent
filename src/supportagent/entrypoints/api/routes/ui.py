@@ -27,8 +27,8 @@ from supportagent.app.onboarding_control import OnboardingControl
 from supportagent.app.queries import auto_timeline
 from supportagent.app.request_review import RequestReview
 from supportagent.app.setup import SessionUser
+from supportagent.app.stats import FLAP_S, parse_window
 from supportagent.app.stats import Mode as StatsMode
-from supportagent.app.stats import parse_window
 from supportagent.app.trace_answer import TraceAnswer
 from supportagent.app.tracing import TraceRun
 from supportagent.domain.autopilot import NEED_LABELS
@@ -581,6 +581,8 @@ def stats_page(
             gate=stats.promotion(ctx.promotion_gate, window=span) if chosen == "shadow" else None,
             fatigue=stats.fatigue(window=span),
             holds=stats.readiness_holds(window=span),
+            noise=stats.alert_noise(window=span),
+            flap_minutes=FLAP_S // 60,
             calibration=ctx.calibration_in_use() if ctx.calibration_in_use else None,
         )
 

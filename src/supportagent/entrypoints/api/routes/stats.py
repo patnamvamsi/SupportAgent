@@ -39,3 +39,14 @@ def promotion(
         "promotion": stats.promotion(ctx.promotion_gate, window=span).as_dict(),
         "approval_fatigue": stats.fatigue(window=span).as_dict(),
     }
+
+
+@router.get("/noise")
+def noise(
+    window: str = "30d",
+    _user: SessionUser = Depends(_viewer),  # noqa: B008
+    ctx: ApiContext = Depends(context),  # noqa: B008
+) -> dict[str, object]:
+    """WP-215: noise per alert rule and service (re-fires, flaps, outcomes)."""
+    rows = ctx.stats().alert_noise(window=parse_window(window))
+    return {"window": window, "alerts": [n.as_dict() for n in rows]}

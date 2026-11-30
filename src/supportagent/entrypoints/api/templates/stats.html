@@ -34,6 +34,19 @@
   <tbody>{% for reason, n in r.safe_default_by_reason.items() %}<tr><td>{{ reason }}</td><td>{{ n }}</td></tr>{% endfor %}</tbody>
 </table></div>
 {% endif %}
+<h2>Alert noise</h2>
+<p class="muted">Per alert rule and service (WP-215). A <em>flap</em> is an alert the source resolved within {{ flap_minutes }} minutes of opening, with no outcome recorded: likely noise. <em>Re-fires</em> are repeats a case absorbed. Noisiest first.</p>
+{% if noise %}
+<div class="table-wrap"><table>
+  <thead><tr><th>Alert</th><th>Service</th><th>Cases</th><th>Re-fires</th><th>Resolved by source</th><th>Flaps</th><th>Flap rate</th><th>Outcomes (drills)</th><th>Open</th></tr></thead>
+  <tbody>{% for n in noise %}
+  <tr><td><code>{{ n.alert }}</code></td><td>{% if n.service %}<a href="/ui/system?focus={{ ('service:' ~ n.service) | urlencode }}">{{ n.service }}</a>{% else %}<span class="muted">unresolved</span>{% endif %}</td>
+      <td>{{ n.fired }}</td><td>{{ n.refires }}</td><td>{{ n.resolved_by_source }}</td><td>{{ n.flapped }}</td>
+      <td class="{{ 'warn' if n.flap_rate and n.flap_rate >= 0.5 else '' }}">{{ n.flap_rate | pct }}</td><td>{{ n.outcomes }} ({{ n.drills }})</td><td>{{ n.open }}</td></tr>
+  {% endfor %}</tbody>
+</table></div>
+{% else %}<p class="muted">No alert opened a case in this window.</p>{% endif %}
+
 <h2>Readiness and calibration</h2>
 <p class="muted">Onboarding's proof (ADR-0015 §5): a class not yet proven on the system's history routes to the safe default (<code>class-not-ready</code> above), and an RCA claim citing it is shown but never sent.</p>
 <div class="grid">
@@ -45,7 +58,7 @@
 {% if gate %}
 <h2>Promotion gate (shadow → assisted)</h2>
 <p>{% if gate.passed %}<strong class="ok">Passes</strong>{% else %}<strong class="warn">Not yet</strong>{% endif %}
-  — every check uses the Wilson 95% lower bound, never the raw rate{% if gate.provisional %} · <em>thresholds provisional until ADR-0003</em>{% endif %}. Promotion is the partner's decision.</p>
+  — every check uses the Wilson 95% lower bound, never the raw rate{% if gate.provisional %} · <em>thresholds provisional until ADR-0003</em>{% endif %}. Promotion is the operator's decision.</p>
 <div class="table-wrap"><table>
   <thead><tr><th>Check</th><th>Labelled</th><th>Agreed</th><th>Lower bound</th><th>Result</th></tr></thead>
   <tbody>{% for c in gate.checks %}

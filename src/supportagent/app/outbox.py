@@ -44,7 +44,7 @@ from supportagent.domain.events import EventKind
 from supportagent.domain.hashing import canonical_json, payload_hash
 from supportagent.domain.idempotency import approval_key, grant_key
 from supportagent.domain.ids import IdPrefix
-from supportagent.domain.kinds import ActionKind
+from supportagent.domain.kinds import CUSTOMER_FACING_KINDS, ActionKind
 from supportagent.domain.lifecycle import CaseEvent, CaseStatus, next_status
 from supportagent.domain.model.action import ActionSpec
 from supportagent.domain.model.event import Event
@@ -290,6 +290,7 @@ class OutboxExecutor:
         lease_s: int = DEFAULT_LEASE_S,
         crash_hook: Callable[[str], None] | None = None,
         send_budget_s: float | None = None,
+        dlp: Callable[[str], Mapping[str, int]] | None = None,
     ) -> None:
         if send_budget_s is not None and lease_s <= send_budget_s:
             raise ConfigError(  # noqa: TRY003
@@ -307,6 +308,8 @@ class OutboxExecutor:
         self._max_attempts = max_attempts
         self._lease_s = lease_s
         self._crash_hook = crash_hook
+        #: WP-207: outbound DLP over customer-facing bodies; detector class -> count.
+        self._dlp = dlp
         self._writer = OutboxWriter(uow=uow, repo=repo, ids=ids)
 
     # --- enqueue ------------------------------------------------------------
@@ -384,7 +387,7 @@ class OutboxExecutor:
         self._crash("after_send")
         return self._record_done(claim, now, now_ts, ref.as_text(), "sent")
 
-    def _claim(self, now: datetime, now_ts: int) -> _Claim | ExecResult:
+    def _claim(self, now: datetime, now_ts: int) -> _Claim | ExecResult:  # noqa: PLR0911 — each way a claim is refused
         """Claim, emit, re-hash and resolve the target; commit the claim."""
         with self._uow:
             row = self._repo.claim_next(now_ts=now_ts, lease_s=self._lease_s)
@@ -416,6 +419,15 @@ class OutboxExecutor:
             if handler is None:
                 return self._abort(row, token, now, f"no handler for kind {kind.value}")
 
+            # WP-207: the last gate before a customer sees the bytes. A detector hit
+            # blocks the send; the event carries counts per class, never the text.
+            found = self._outbound_findings(kind, payload)
+            if found:
+                self._emit(row, EventKind.SEND, now, {"phase": "dlp_blocked", "counts": found},
+                           status="error")  # fmt: skip
+                classes = ", ".join(f"{k} x{v}" for k, v in sorted(found.items()))
+                return self._abort(row, token, now, f"outbound DLP blocked the send ({classes})")
+
             case = self._case(row["case_id"])
             if case is None or not case.get("external_table") or not case.get("external_id"):
                 return self._abort(row, token, now, "case has no external target")
@@ -435,6 +447,15 @@ class OutboxExecutor:
             external_id=str(case["external_id"]),
             token=token,
         )
+
+    def _outbound_findings(self, kind: ActionKind, payload: Mapping[str, Any]) -> dict[str, int]:
+        if self._dlp is None or kind not in CUSTOMER_FACING_KINDS:
+            return {}
+        counts: dict[str, int] = {}
+        for text in _strings(payload):
+            for name, n in self._dlp(text).items():
+                counts[name] = counts.get(name, 0) + n
+        return {k: v for k, v in counts.items() if v}
 
     def _abort(self, row: dict[str, Any], token: int, now: datetime, error: str) -> ExecResult:
         """Fail a claimed row before any external call (inside the claim UoW)."""
@@ -611,6 +632,17 @@ class OutboxExecutor:
                 ts=now,
             )
         )
+
+
+def _strings(value: object) -> list[str]:
+    """Every string in a payload, nested or not (keys included)."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, Mapping):
+        return [s for k, v in value.items() for s in (*_strings(k), *_strings(v))]
+    if isinstance(value, (list, tuple)):
+        return [s for v in value for s in _strings(v)]
+    return []
 
 
 def _to_row(row: dict[str, Any]) -> OutboxRow:
