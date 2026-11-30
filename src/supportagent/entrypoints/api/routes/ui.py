@@ -41,6 +41,13 @@ from supportagent.domain.errors import (
     SupportAgentError,
 )
 from supportagent.domain.rbac import Permission, service_role_scope
+from supportagent.domain.recovery import (
+    MAX_RECOVERY_STEPS,
+    RECOVERY_KINDS,
+    Recovery,
+    RecoveryOptions,
+    recovery_from,
+)
 from supportagent.domain.roles import Role
 from supportagent.domain.severity import Severity
 from supportagent.entrypoints.api import case_story, csrf, graph_svg, session
@@ -301,6 +308,7 @@ def case_page(
                 "labels": labels,
                 "severities": [s.value for s in Severity],
                 "rca_cause": _supported_cause(view.rca),
+                **_recovery_form(ctx, view.case),
             },
         )
 
@@ -313,6 +321,45 @@ def _outcome_labels(ctx: ApiContext, case: Mapping[str, object]) -> list[str]:
         return []
     service = case.get("service")
     return ctx.outcome_labels(str(service) if service else None)
+
+
+def _recovery_options(ctx: ApiContext, case: Mapping[str, object]) -> RecoveryOptions:
+    service = case.get("service")
+    if ctx.recovery_options is None:
+        return RecoveryOptions(targets=(), checks=())
+    return ctx.recovery_options(str(service) if service else None)
+
+
+def _recovery_form(ctx: ApiContext, case: Mapping[str, object]) -> dict[str, object]:
+    """ADR-0027 §1: the recovery rows, pre-filled with what the agent observed."""
+    options = _recovery_options(ctx, case)
+    observed = ctx.observed_steps(case) if ctx.observed_steps is not None else []
+    known = [s for s in observed if s.target in options.targets]
+    rows = [*known, *([None] * (MAX_RECOVERY_STEPS - len(known)))][:MAX_RECOVERY_STEPS]
+    return {
+        "recovery_kinds": dict(RECOVERY_KINDS),
+        "targets": list(options.targets),
+        "checks": list(options.checks),
+        "rows": rows,
+        "observed": len(known),
+    }
+
+
+def _recovery(ctx: ApiContext, case: Mapping[str, object], form: Mapping[str, str]) -> Recovery:
+    options = _recovery_options(ctx, case)
+    rows = range(MAX_RECOVERY_STEPS)
+    try:
+        return recovery_from(
+            [form.get(f"step_kind_{i}", "") for i in rows],
+            [form.get(f"step_target_{i}", "") for i in rows],
+            {i for i in rows if form.get(f"step_observed_{i}") == "1"},
+            confirmed_by=form.get("confirmed_by", ""),
+            check=form.get("check", ""),
+            services=options.targets,
+            checks=options.checks,
+        )
+    except ValueError as exc:
+        raise DomainValidationError(str(exc)) from None
 
 
 def _supported_cause(rca: Mapping[str, object] | None) -> str | None:
@@ -341,15 +388,16 @@ async def outcome_form(
 
     def act(user: SessionUser, form: Mapping[str, str]) -> Response:
         view = ctx.queries().case(case_id)
+        false_alarm = form.get("false_alarm") == "on"
         try:
-            severity = Severity(form.get("severity", ""))
+            severity = None if false_alarm else Severity(form.get("severity", ""))
         except ValueError:
             raise DomainValidationError("pick the severity it really was") from None  # noqa: TRY003
         verdict = form.get("cause", "")
         cause: Literal["right", "wrong"] | None = (
             "right" if verdict == "right" else "wrong" if verdict == "wrong" else None
         )
-        if cause is None and _supported_cause(view.rca) is not None:
+        if cause is None and not false_alarm and _supported_cause(view.rca) is not None:
             raise DomainValidationError(  # noqa: TRY003
                 "say whether the RCA's cause was the real one"
             )
@@ -362,6 +410,8 @@ async def outcome_form(
             severity=severity,
             cause=cause,
             drill=form.get("drill") == "on",
+            false_alarm=false_alarm,
+            recovery=_recovery(ctx, view.case, form),
         )
         return RedirectResponse(f"/ui/cases/{case_id}", status_code=303)
 

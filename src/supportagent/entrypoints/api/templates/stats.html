@@ -35,14 +35,14 @@
 </table></div>
 {% endif %}
 <h2>Alert noise</h2>
-<p class="muted">Per alert rule and service (WP-215). A <em>flap</em> is an alert the source resolved within {{ flap_minutes }} minutes of opening, with no outcome recorded: likely noise. <em>Re-fires</em> are repeats a case absorbed. Noisiest first.</p>
+<p class="muted">Per alert rule and service (WP-215). A <em>flap</em> is an alert the source resolved within {{ flap_minutes }} minutes of opening, with no outcome recorded: likely noise. A <em>false alarm</em> is an outcome a person recorded as nothing wrong. <em>Noise</em> is flaps and false alarms as a share of cases. <em>Re-fires</em> are repeats a case absorbed. Noisiest first.</p>
 {% if noise %}
 <div class="table-wrap"><table>
-  <thead><tr><th>Alert</th><th>Service</th><th>Cases</th><th>Re-fires</th><th>Resolved by source</th><th>Flaps</th><th>Flap rate</th><th>Outcomes (drills)</th><th>Open</th></tr></thead>
+  <thead><tr><th>Alert</th><th>Service</th><th>Cases</th><th>Re-fires</th><th>Resolved by source</th><th>Flaps</th><th>False alarms</th><th>Noise</th><th>Outcomes (drills)</th><th>Open</th></tr></thead>
   <tbody>{% for n in noise %}
   <tr><td><code>{{ n.alert }}</code></td><td>{% if n.service %}<a href="/ui/system?focus={{ ('service:' ~ n.service) | urlencode }}">{{ n.service }}</a>{% else %}<span class="muted">unresolved</span>{% endif %}</td>
-      <td>{{ n.fired }}</td><td>{{ n.refires }}</td><td>{{ n.resolved_by_source }}</td><td>{{ n.flapped }}</td>
-      <td class="{{ 'warn' if n.flap_rate and n.flap_rate >= 0.5 else '' }}">{{ n.flap_rate | pct }}</td><td>{{ n.outcomes }} ({{ n.drills }})</td><td>{{ n.open }}</td></tr>
+      <td>{{ n.fired }}</td><td>{{ n.refires }}</td><td>{{ n.resolved_by_source }}</td><td>{{ n.flapped }}</td><td>{{ n.false_alarms }}</td>
+      <td class="{{ 'warn' if n.noise_rate and n.noise_rate >= 0.5 else '' }}">{{ n.noise_rate | pct }}</td><td>{{ n.outcomes }} ({{ n.drills }})</td><td>{{ n.open }}</td></tr>
   {% endfor %}</tbody>
 </table></div>
 {% else %}<p class="muted">No alert opened a case in this window.</p>{% endif %}

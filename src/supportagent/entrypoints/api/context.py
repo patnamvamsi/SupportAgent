@@ -25,6 +25,7 @@ from supportagent.app.tracing import TraceRun
 from supportagent.app.webhooks import WebhookService
 from supportagent.domain.model.flow import Flow
 from supportagent.domain.promotion import PromotionGate
+from supportagent.domain.recovery import RecoveryOptions, RecoveryStep
 from supportagent.ports.clock import Clock
 from supportagent.ports.diagnostics import SchemaProbe
 from supportagent.ports.identity import IdentityProvider
@@ -78,6 +79,10 @@ class ApiContext:
     calibration_in_use: Callable[[], tuple[str, str]] | None = None
     #: ADR-0024: a service's taxonomy labels, which a ticketless case's outcome picks from.
     outcome_labels: Callable[[str | None], list[str]] | None = None
+    #: ADR-0027 §1: the services and checks a case's recovery steps may name.
+    recovery_options: Callable[[str | None], RecoveryOptions] | None = None
+    #: ADR-0027 §1: steps the agent observed while the case was open, as suggestions.
+    observed_steps: Callable[[Mapping[str, object]], list[RecoveryStep]] | None = None
     #: ADR-0021: the reviewed flows, and one trace (flow, object id, who asks).
     flows: Callable[[], Mapping[str, Flow]] | None = None
     trace: Callable[[str, str, str], tuple[TraceRun, TraceAnswer | None]] | None = None

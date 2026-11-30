@@ -24,7 +24,8 @@ nothing was marked seen.
 ticket: a person records its outcome (label, severity, their verdict on the RCA's
 cause, a drill or not) and the case moves to ``resolved``, with a ``gate`` event and
 the ``outcome`` feedback in one unit of work. A ticket's case resolves only through
-its ticket.
+its ticket. A *false alarm* has no label or severity: nothing was wrong. The person
+may also record what they did to recover, and how they knew it had (ADR-0027 §1).
 """
 
 from __future__ import annotations
@@ -50,6 +51,7 @@ from supportagent.domain.model.ticket import ChangeRecord
 from supportagent.domain.proposal_state import ProposalEvent, ProposalStatus
 from supportagent.domain.proposal_state import next_status as next_proposal_status
 from supportagent.domain.rbac import Permission, RoleGrant, can, service_role_scope
+from supportagent.domain.recovery import NO_RECOVERY, Recovery
 from supportagent.domain.severity import Severity
 from supportagent.domain.takeover import LifecycleSignal, lifecycle_signals
 from supportagent.ports.clock import Clock
@@ -65,10 +67,12 @@ class _Feedback(Protocol):
         case_id: str,
         *,
         resolved_by: str,
-        classification: str,
-        severity: Severity,
+        classification: str | None,
+        severity: Severity | None,
         cause: Literal["right", "wrong"] | None,
         drill: bool,
+        false_alarm: bool = False,
+        recovery: Recovery = NO_RECOVERY,
     ) -> None: ...
 
 
@@ -211,10 +215,12 @@ class LifecycleService:
         *,
         grants: Collection[RoleGrant],
         labels: Collection[str],
-        classification: str,
-        severity: Severity,
+        classification: str | None,
+        severity: Severity | None,
         cause: Literal["right", "wrong"] | None,
         drill: bool,
+        false_alarm: bool = False,
+        recovery: Recovery = NO_RECOVERY,
     ) -> None:
         """A person resolves a case with no ticket and records its outcome.
 
@@ -236,10 +242,14 @@ class LifecycleService:
                 raise DomainValidationError(  # noqa: TRY003
                     "this case has a ticket: it resolves when the ticket does"
                 )
-            if classification not in labels:
+            if false_alarm:
+                classification = severity = None
+            elif classification not in labels:
                 raise DomainValidationError(  # noqa: TRY003
                     f"{classification!r} isn't a label of this case's service"
                 )
+            elif severity is None:
+                raise DomainValidationError("pick the severity it really was")  # noqa: TRY003
             current = CaseStatus(str(case["status"]))
             after = next_status(current, CaseEvent.RESOLVED)
             self._cas(case_id, current, after, int(self._clock.now().timestamp()))
@@ -252,8 +262,9 @@ class LifecycleService:
                     "transition": "resolved",
                     "from": current.value,
                     "to": after.value,
-                    "outcome": classification,
+                    "outcome": "false_alarm" if false_alarm else classification,
                     "drill": drill,
+                    "recovery_steps": len(recovery.steps),
                 },
             )
             self._feedback.record_case_outcome(
@@ -263,6 +274,8 @@ class LifecycleService:
                 severity=severity,
                 cause=cause,
                 drill=drill,
+                false_alarm=false_alarm,
+                recovery=recovery,
             )
             self._uow.commit()
 

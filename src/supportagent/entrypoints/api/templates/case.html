@@ -244,6 +244,25 @@
       </fieldset>
       {% endif %}
       <label class="check"><input type="checkbox" name="drill"> a drill (a failure caused on purpose)</label>
+      <label class="check"><input type="checkbox" name="false_alarm"> a false alarm: nothing was wrong (the label and severity above are ignored)</label>
+      {% if outcome.targets %}
+      <fieldset class="recovery"><legend>What you did to recover, in order <span class="muted">(optional)</span></legend>
+        {% if outcome.observed %}<p class="muted">Pre-filled with what SupportAgent saw while the case was open: a container that started. Only what you submit is recorded.</p>{% endif %}
+        {% for row in outcome.rows %}
+        <div class="step-row">
+          <select name="step_kind_{{ loop.index0 }}" aria-label="Step {{ loop.index }}: what was done"><option value="">—</option>{% for k, label in outcome.recovery_kinds.items() %}
+            <option value="{{ k }}"{% if row and row.kind == k %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+          <select name="step_target_{{ loop.index0 }}" aria-label="Step {{ loop.index }}: which service"><option value="">—</option>{% for t in outcome.targets %}
+            <option value="{{ t }}"{% if row and row.target == t %} selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+          {% if row and row.observed %}<input type="hidden" name="step_observed_{{ loop.index0 }}" value="1"><span class="chip" title="SupportAgent saw this container start">seen</span>{% endif %}
+        </div>
+        {% endfor %}
+        <label>How you knew it had recovered
+          <select name="confirmed_by"><option value="">—</option><option value="alert_resolved">the alert resolved</option>{% if outcome.checks %}<option value="check">a check stopped holding</option>{% endif %}</select></label>
+        {% if outcome.checks %}<label>Which check
+          <select name="check"><option value="">—</option>{% for h in outcome.checks %}<option value="{{ h }}">{{ h }}</option>{% endfor %}</select></label>{% endif %}
+      </fieldset>
+      {% endif %}
       <button type="submit" class="seal">Resolve with this outcome</button>
     </form>
   </section>

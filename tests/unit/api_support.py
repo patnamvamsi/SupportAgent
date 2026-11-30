@@ -56,6 +56,7 @@ def make_client(  # noqa: PLR0913, PLR0917 — the test ports
     cat: Catalog | None = None,
     outcome_labels: Callable[[str | None], list[str]] | None = None,
     mode: str | None = None,
+    **extra: Any,
 ) -> TestClient:
     ctx = api_context_for(
         db,
@@ -70,6 +71,7 @@ def make_client(  # noqa: PLR0913, PLR0917 — the test ports
         config_marker=MARKER,
         outcome_labels=outcome_labels,
         mode=mode,
+        **extra,
     )
     return TestClient(create_app(ctx))
 

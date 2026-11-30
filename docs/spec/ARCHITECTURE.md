@@ -627,6 +627,8 @@ Feedback is captured **at defined moments**, not scraped opportunistically:
   - it takes a signed-in person with `record_outcome` (analyst and up, §6.4) over the case's service. The agent never records an outcome, and **an alert resolving is not an outcome**;
   - it writes the same `outcome` row and event as a ticket's resolution. It may be recorded while the alert still fires.
   - Each recorded outcome is one calibration observation in the same rows as ticket outcomes, under the same floor (§4.2). On a system with no incident history, each outcome label is also a readiness class (ADR-0024 §3).
+  - A **false alarm** (nothing was wrong) has no label or severity: it calibrates nothing, and `/ui/stats` counts it as noise per alert rule.
+  - They may also record **what they did to recover** (ADR-0027 §1): ordered steps picked from the recovery kinds (restart, stop or start a catalog service's container), never free text, and how they knew it worked (the alert resolved, or a named pack check stopped holding). Containers that started while the case was open are pre-filled as suggestions; only what the person submits is recorded. These steps are what runbook distillation (§10) mines.
 
 All three are `events` rows (append-only, tenant-scoped, trace-linked), the same store as the rest of the system, so replay shows feedback in context. This is the input to the caged, de-prioritized learning loop (§10).
 
@@ -1007,3 +1009,4 @@ These ADRs added subsystems after the v0.0 freeze. Where a row says "ADR", the A
 | [0024](../adr/0024-alerts-only-learning.md) | Alerts-only learning: a person records a ticketless case's outcome; it calibrates labels and builds readiness classes | §8.3, §6.4 |
 | [0025](../adr/0025-admin-ui-evidence-room.md) | The admin UI stays server-rendered, with a vendored 3D explorer | §16 |
 | [0026](../adr/0026-git-history-with-dulwich.md) | Git history read read-only with dulwich: recent changes to the lines involved, and cases linked by a shared change | §5.6, §17 (C3) |
+| [0027](../adr/0027-recovery-runbooks-and-write-actions.md) | Recovery steps recorded with a ticketless outcome; recovery runbooks distilled from 3 real recurrences; the first write actions (container restart, stop, start; a single-row update), each under a credential proven to be exactly its scope | §8.3, §10, §6.2, §12.2 |

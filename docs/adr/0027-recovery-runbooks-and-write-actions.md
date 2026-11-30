@@ -1,6 +1,6 @@
 # 0027. Recovery runbooks from resolved cases, and the first write actions
 
-- **Status:** proposed (2026-11-30). It needs the maintainer's answers to the open questions below before WP-217 and WP-218 start.
+- **Status:** accepted (2026-12-01), with the maintainer's answers to the open questions (below)
 - **Date:** 2026-11-30
 - **Code PR:** WP-217 (runbooks), WP-218 (acting), each in its own PR once accepted
 - **Spec sections changed (when accepted):** ARCHITECTURE.md §6.2 (new action kinds and their properties), §12.2 (the kind enum), §8.3 (recovery steps on the outcome), §20; tech-spec 03 (runbook versions)
@@ -23,11 +23,12 @@ ADR-0022 §6 decided *that* a resolved case's recovery steps become an SOP runbo
   - *update one record*: a reviewed query, keyed by one id.
 - **Suggestions, confirmed by a person.** The agent pre-fills steps it observed while the case was open, for example a container restart seen in cAdvisor (`container_start_time_seconds`). A step counts only once the person confirms it, and the agent never records one on its own (ADR-0024's rule).
 - **How recovery was confirmed:** the alert resolving, or a named check (a probe from the case's pack) coming back healthy. This becomes the step's verification.
+- **A false alarm** is an outcome too: nothing was wrong. It has no label or severity, so it calibrates nothing and gives the shadow record no label. `/ui/stats` counts it as noise per alert rule, with flaps.
 
 ### 2. Distilling a runbook
 
-- **The miner:** at least **N** resolved cases (proposed: 3) with the same confirmed cause (hypothesis) and the same ordered step kinds produce a **draft** SOP runbook.
-  - Drills count, and stay flagged (ADR-0024).
+- **The miner:** at least **N = 3** resolved cases with the same confirmed cause (hypothesis) and the same ordered step kinds produce a **draft** SOP runbook.
+  - Drills don't count toward N: a runbook is earned by real incidents. (They still calibrate labels, ADR-0024.)
   - The draft is written in ADR-0014's format, extended with the recovery kinds below.
 - **Each step in the draft declares:**
   - its preconditions (e.g. "the container is running" before a restart);
@@ -50,26 +51,28 @@ Four new action kinds: `service_restart`, `service_stop`, `service_start` and `r
 | Preconditions, checked when it runs | the container's state matches the dry run | the row still matches the dry run |
 | Verification, after it runs | the step's check (e.g. the stream's progress metric moves) | the row reads back as changed |
 | Revert | stop ↔ start; restart: none | the previous value |
-| Approvals | one (proposed) | two people (the old WP-206), with the same approver twice rejected |
+| Approvals | restart and start: one. **Stop: two people** | two people (the old WP-206) |
+
+A two-person kind needs two different approvers: the same approver twice is rejected.
 
 The gate, INV-01, the outbox and the hash check stay as they are. Each step is one proposal, and the bytes executed are the bytes approved.
 
 ### 4. A credential narrowed to its scope
 
-- **Containers:** the agent never gets the raw Docker socket. A **socket proxy** on the host allows only `POST /containers/{id}/(restart|stop|start)`, for containers carrying a label the operator sets per service. Everything else is denied: exec, create, delete, images, volumes, networks.
+- **Containers:** the agent never gets the raw Docker socket. A **socket proxy** on the host allows only `POST /containers/{name}/(restart|stop|start)` and `GET /containers/{name}/json`, for the containers the operator lists by name. Everything else is denied: exec, create, delete, images, volumes, networks, and every container not on the list.
 - **Binding probes (ADR-0019, extended from "proven read-only" to "proven exactly this scope"):**
-  - can restart a labelled test container;
-  - cannot restart an unlabelled one;
+  - can restart a listed test container (a canary the proxy's own stack runs);
+  - cannot restart an unlisted one;
   - cannot exec;
   - cannot list images.
 - **Records:** a separate database role with `UPDATE` on the named columns of one table, and nothing else, proven the same way.
 
-## Open questions for the maintainer
+## Decided with the maintainer (2026-12-01)
 
-1. **The socket proxy on the proving ground's host.** Is a Docker socket proxy (for example `tecnativa/docker-socket-proxy`, MIT, pinned) acceptable there, with labelled containers only? Without it, container actions can't be scoped, and WP-218 stops at dry runs.
-2. **Risk levels.** Should `service_stop` need two approvers like `record_update`? (Stopping a consumer is how the 16 Nov recovery began.)
-3. **The recurrence threshold.** Is N = 3 right, and should drills count toward it?
-4. **Suggested steps.** Should the agent pre-fill observed steps (always confirmed by a person), or should people enter every step themselves?
+1. **The socket proxy.** A Docker socket proxy on the proving ground's host is acceptable, allowing only restart, start and stop on the containers the operator lists. The list is by container name, not by a label: setting a label means recreating each container, and the proxy can check a name in the request path. `tecnativa/docker-socket-proxy` can only allow or deny whole API sections, not one container, so the proxy is the official `haproxy` image (pinned) with a reviewed allow-list.
+2. **Risk levels.** `service_stop` needs two approvers, like `record_update`. Restart and start need one.
+3. **The recurrence threshold.** N = 3, and drills don't count toward it.
+4. **Suggested steps.** The agent pre-fills the steps it observed, and a person confirms each one by submitting it.
 
 ## Consequences
 

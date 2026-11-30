@@ -152,9 +152,9 @@ FLAP_S = 600
 class AlertNoise:
     """WP-215 (ADR-0022 "to watch"): how one alert rule behaved on one service.
 
-    Without a person marking a false alarm, noise is measured from what happened:
-    re-fires the case absorbed, and flaps (the source resolved it within
-    :data:`FLAP_S` and nobody recorded an outcome).
+    Noise is what people said and what happened: false alarms (an outcome a
+    person recorded as nothing wrong), re-fires the case absorbed, and flaps (the
+    source resolved it within :data:`FLAP_S` and nobody recorded an outcome).
     """
 
     alert: str
@@ -166,13 +166,19 @@ class AlertNoise:
     outcomes: int
     drills: int
     open: int
+    false_alarms: int = 0
 
     @property
     def flap_rate(self) -> float | None:
         return _rate(self.flapped, self.fired)
 
+    @property
+    def noise_rate(self) -> float | None:
+        """Flaps and false alarms, as a share of the times it fired."""
+        return _rate(self.flapped + self.false_alarms, self.fired)
+
     def as_dict(self) -> dict[str, object]:
-        return {**asdict(self), "flap_rate": self.flap_rate}
+        return {**asdict(self), "flap_rate": self.flap_rate, "noise_rate": self.noise_rate}
 
 
 def percentile(values: Sequence[int], q: float) -> int | None:
@@ -305,7 +311,7 @@ class StatsService:
             alert = str(row["source"] or "alert").split(":", 1)[-1]
             groups.setdefault((alert, row["service"]), []).append(row)
         found = [_noise(alert, service, rows) for (alert, service), rows in groups.items()]
-        return sorted(found, key=lambda n: (-(n.flap_rate or 0), -n.refires, -n.fired, n.alert))
+        return sorted(found, key=lambda n: (-(n.noise_rate or 0), -n.refires, -n.fired, n.alert))
 
     def _shadow_rows(self, since: int | None) -> list[sa.RowMapping]:
         sql = (
@@ -339,12 +345,13 @@ class StatsService:
 
 
 def _noise(alert: str, service: str | None, rows: Sequence[sa.RowMapping]) -> AlertNoise:
-    resolved = flapped = outcomes = drills = 0
+    resolved = flapped = outcomes = drills = false_alarms = 0
     for row in rows:
         outcome = json.loads(row["outcome"]) if row["outcome"] else None
         if outcome is not None:
             outcomes += 1
             drills += bool(outcome.get("drill"))
+            false_alarms += bool(outcome.get("false_alarm"))
         if row["resolved_ms"] is not None:
             resolved += 1
             quick = int(row["resolved_ms"]) // 1000 - int(row["opened_ts"]) <= FLAP_S
@@ -359,6 +366,7 @@ def _noise(alert: str, service: str | None, rows: Sequence[sa.RowMapping]) -> Al
         outcomes=outcomes,
         drills=drills,
         open=sum(1 for r in rows if r["status"] != "resolved"),
+        false_alarms=false_alarms,
     )
 
 
