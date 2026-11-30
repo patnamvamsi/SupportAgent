@@ -27,6 +27,10 @@ class SlotName(StrEnum):
     #: that keeps a sentence only when the facts it cites support it.
     EXPLAIN_TRACE = "explain_trace"
     CHECK_TRACE = "check_trace"
+    #: WP-216 part 3 (ARCH §5.2, §5.6): order the code exhibits by relevance to the
+    #: case (it orders, never adds), and a suggested fix to one, as a diff.
+    RERANK = "rerank"
+    SUGGEST_FIX = "suggest_fix"
 
 
 #: The variables each slot's caller supplies (BL-009). ``PromptRegistry.check``
@@ -53,4 +57,6 @@ SLOT_VARIABLES: dict[SlotName, frozenset[str]] = {
     SlotName.SUMMARIZE_COMPONENT: frozenset({"component", "facts", "code", "known_entities"}),
     SlotName.EXPLAIN_TRACE: frozenset({"object", "object_id", "flow", "facts"}),
     SlotName.CHECK_TRACE: frozenset({"sentence", "facts"}),
+    SlotName.RERANK: frozenset({"case", "candidates", "keep"}),
+    SlotName.SUGGEST_FIX: frozenset({"error", "file", "excerpt", "changes", "max_lines"}),
 }

@@ -48,6 +48,9 @@ llm:
     # ADR-0021 trace answers. Unconfigured, `supportagent trace` gives the template answer only.
     # explain_trace: {model_id: claude-sonnet-4-5-20250929, timeout_s: 30, max_output_tokens: 800}
     # check_trace: {model_id: claude-sonnet-4-5-20250929, timeout_s: 10, max_output_tokens: 50}
+    # WP-216 code-aware RCA. Unconfigured: exhibits keep recency order, and no fix is suggested.
+    # rerank: {model_id: claude-sonnet-4-5-20250929, timeout_s: 10, max_output_tokens: 100}
+    # suggest_fix: {model_id: claude-sonnet-4-5-20250929, timeout_s: 30, max_output_tokens: 400}
   daily_budget_tokens: 2000000       # v0.1 enforces; v0.0 logs only
   deprecation_feed: null             # v0.1: provider model-retirement feed (YAML); warns at T-90
 redaction:
@@ -131,10 +134,12 @@ rca:                                 # v0.1 RCA-lite (WP-110); routes opt in wit
     log_query: '{service="{{service}}"}'   # the component's logs, as a LogQL stream selector
     window_min: 60                   # how far before the case opened to look
     max_errors: 3                    # the most recent distinct errors placed in the code
-    max_tokens: 1200                 # entail budget for code claims, apart from the runbook's
+    max_tokens: 4000                 # entail, rerank and suggest_fix budget for code, apart from the runbook's
     history: true                    # ADR-0026: recent changes to those lines, from a local checkout's Git history
     history_days: 30                 # how far before the case to look for changes
     history_max_commits: 50          # the most commits read per file
+    max_candidates: 10               # recent errors the rerank slot orders before max_errors are kept
+    suggest_fix: true                # suggest_fix slot: a diff for a person to review, never applied
 severity:                            # ADR-0009: where a case's severity comes from
   strategy: source_priority          # ServiceNow priority (1-4 -> P1-P4, 5 -> P4); the LLM's only when absent
 retention:

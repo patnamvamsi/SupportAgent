@@ -23,17 +23,29 @@ lines around it, read from the checkout's Git history at the pinned commit
 opened is a second claim, `entail`-checked like the first. A change after the
 case opened is shown and marked; it can't be the cause.
 
+Part 3 (ARCH §5.2): up to ``max_candidates`` recent errors are placed, and the
+``rerank`` slot orders them by relevance to the case before the top
+``max_errors`` are kept. It orders and never creates (:func:`reorder`); with no
+slot, the most recent come first. Then the ``suggest_fix`` slot may suggest a
+fix to the top exhibit whose claim passed ``entail``, kept only as a unified
+diff inside the lines the model was shown (:func:`fix_diff`). A suggested fix
+is never applied and never becomes an action.
+
 None of this changes RCA's outcome: it says where in the code, not what caused
 the case. It has its own budget (:class:`DeepBudget`).
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
+from pydantic import Field
+
+from supportagent.domain.code_fix import SuggestedFix, fix_diff, reorder
 from supportagent.domain.code_history import (
     LineChange,
     LineHistory,
@@ -43,9 +55,12 @@ from supportagent.domain.code_history import (
 )
 from supportagent.domain.code_trail import CodeRoot, LoggedError, Placement, errors_in, locate
 from supportagent.domain.errors import DomainValidationError, ToolError
+from supportagent.domain.model.base import DomainModel
 from supportagent.domain.model.catalog import ServiceEntry
 from supportagent.domain.rca_reduce import Claim
+from supportagent.domain.slots import SlotName
 from supportagent.domain.trace import TraceContext
+from supportagent.ports.llm import StructuredLLM
 from supportagent.ports.tools import ToolResult
 
 LOG_TOOL = "logs.search"
@@ -53,6 +68,20 @@ LOG_TOOL = "logs.search"
 ERROR_FILTER = r" |~ `(?i)(traceback|error|exception|fatal|critical|panic|^\s+file \"|^\s+at )`"
 #: Errors logged up to this long after the case opened still count (clocks, batching).
 _SLACK_S = 120
+#: Token estimates for the deep budget: a slot call's fixed cost, and a fix's answer.
+_SLOT_BASE_TOKENS = 200
+_FIX_ANSWER_TOKENS = 300
+
+
+class RerankOrder(DomainModel):
+    order: list[str] = Field(default_factory=list, max_length=50)
+
+
+class FixAnswer(DomainModel):
+    start: int | None = None
+    end: int = 0
+    lines: list[str] = Field(default_factory=list, max_length=50)
+    why: str = Field(default="", max_length=1000)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +98,10 @@ class CodePolicy:
     history_days: int = 30
     history_max_commits: int = 50
     max_changes: int = 3
+    #: Part 3: how many recent errors the reranker orders before ``max_errors`` are kept.
+    max_candidates: int = 10
+    suggest_fix: bool = True
+    fix_max_lines: int = 6
 
 
 @dataclass(slots=True)
@@ -77,7 +110,7 @@ class DeepBudget:
 
     max_tool_calls: int = 1
     max_errors: int = 3
-    max_tokens: int = 1200
+    max_tokens: int = 4000
     tool_calls: int = 0
     tokens: int = 0
 
@@ -138,6 +171,9 @@ class CodeEvidence:
     #: ADR-0026: recent changes to the lines around it (``None``: not looked up).
     history: LineHistory | None = None
     opened_ts: int = 0
+    #: Part 3: a fix the model suggested (never applied), or why there is none.
+    fix: SuggestedFix | None = None
+    fix_note: str = ""
 
     @property
     def located(self) -> bool:
@@ -190,6 +226,8 @@ class CodeEvidence:
             if self.history
             else [],
             "history": (self.history.note or None) if self.history else None,
+            "fix": self.fix.as_dict() if self.fix else None,
+            "fix_note": self.fix_note or None,
         }
 
 
@@ -200,17 +238,22 @@ class CodeFindings:
     #: Why nothing was read, when nothing was (no log tool, no code, the budget).
     note: str = ""
     budget: dict[str, int] = field(default_factory=dict)
+    #: Part 3: how the kept exhibits were chosen (``rerank`` or ``recency``) from how many.
+    ranked_by: str = "recency"
+    considered: int = 0
 
     def as_dict(self) -> dict[str, object]:
         return {
             "evidence": [e.as_dict() for e in self.evidence],
             "note": self.note or None,
             "budget": self.budget,
+            "ranked_by": self.ranked_by,
+            "considered": self.considered,
         }
 
 
 class CodeTrail:
-    def __init__(
+    def __init__(  # noqa: PLR0913 — the ports the trail reads through
         self,
         *,
         tools: _LogTools,
@@ -218,15 +261,23 @@ class CodeTrail:
         policy: CodePolicy,
         redact: Callable[[str], str],
         history: LineSource | None = None,
+        llm: StructuredLLM | None = None,
     ) -> None:
         self._tools = tools
         self._source = source
         self._policy = policy
         self._redact = redact
         self._history = history
+        self._llm = llm
 
     def follow(
-        self, service: ServiceEntry | None, opened_ts: int, budget: DeepBudget, trace: TraceContext
+        self,
+        service: ServiceEntry | None,
+        opened_ts: int,
+        budget: DeepBudget,
+        trace: TraceContext,
+        *,
+        about: str = "",
     ) -> CodeFindings:
         if service is None:
             return CodeFindings(note="the case has no catalog service")
@@ -260,11 +311,17 @@ class CodeTrail:
         lines = [self._redact(line) for line, _ in rows]
         seen = dict(zip(lines, (ts for _, ts in rows), strict=True))
         errors = errors_in(lines)
-        recent = list(reversed(errors))[: min(self._policy.max_errors, budget.max_errors)]
+        keep = min(self._policy.max_errors, budget.max_errors)
+        recent = list(reversed(errors))[: max(keep, self._policy.max_candidates)]
         files, commits = self._source.files(), self._source.commits()
-        findings = CodeFindings(budget=budget.spent())
-        for n, error in enumerate(recent, start=1):
-            placement = locate(error, roots, files, commits, max_frames=self._policy.max_frames)
+        placed = [
+            (error, locate(error, roots, files, commits, max_frames=self._policy.max_frames))
+            for error in recent
+        ]
+        findings = CodeFindings(considered=len(placed))
+        if len(placed) > keep:
+            placed, findings.ranked_by = self._rank(placed, about, budget, trace)
+        for n, (error, placement) in enumerate(placed[:keep], start=1):
             evidence = CodeEvidence(f"code-{n}", error, placement, seen.get(error.line, ""))
             evidence.opened_ts = opened_ts
             evidence.history = self._line_history(placement, opened_ts)
@@ -276,7 +333,97 @@ class CodeTrail:
             findings.note = (
                 f"no error logged in the {self._policy.window_min} minutes before the case"
             )
+        findings.budget = budget.spent()
         return findings
+
+    def _rank(
+        self,
+        placed: list[tuple[LoggedError, Placement]],
+        about: str,
+        budget: DeepBudget,
+        trace: TraceContext,
+    ) -> tuple[list[tuple[LoggedError, Placement]], str]:
+        """ARCH §5.2: the ``rerank`` slot orders the candidates; it never adds one."""
+        if self._llm is None:
+            return placed, "recency"
+        ids = [f"e{n}" for n in range(1, len(placed) + 1)]
+        candidates = json.dumps(
+            [
+                {
+                    "id": i,
+                    "error": error.text[:300],
+                    "logger": error.logger,
+                    "count": error.count,
+                    "at": placement.located[0].ref() if placement.located else None,
+                    "function": placement.located[0].function if placement.located else None,
+                }
+                for i, (error, placement) in zip(ids, placed, strict=True)
+            ]
+        )
+        cost = _SLOT_BASE_TOKENS + (len(candidates) + len(about)) // 4
+        if not budget.can_spend(cost):
+            return placed, "recency"
+        budget.tokens += cost
+        variables = {
+            "case": about[:1000],
+            "candidates": candidates,
+            "keep": str(min(self._policy.max_errors, budget.max_errors)),
+        }
+        got = self._llm.structured(SlotName.RERANK, variables, RerankOrder, trace)
+        if got is None:
+            return placed, "recency"
+        by_id = dict(zip(ids, placed, strict=True))
+        return [by_id[i] for i in reorder(ids, got.order)], "rerank"
+
+    def suggest_fix(
+        self, findings: CodeFindings, sendable: set[str], budget: DeepBudget, trace: TraceContext
+    ) -> None:
+        """Part 3: a fix for the top exhibit whose claim passed ``entail``, as a diff."""
+        if self._llm is None or not self._policy.suggest_fix:
+            return
+        target = next((e for e in findings.evidence if e.id in sendable and e.located), None)
+        if target is None:
+            return
+        top = target.placement.located[0]
+        text = self._source.files().get(top.file)
+        if text is None or not top.excerpt:
+            return
+        excerpt = "\n".join(f"{n}: {line}" for n, line in top.excerpt)
+        changes = "\n".join(
+            f"{c.sha[:12]} {_date(c.ts)} lines {list(c.lines)}: {c.subject}"
+            for c in (target.history.changes if target.history else ())
+        )
+        cost = _SLOT_BASE_TOKENS + len(excerpt) // 4 + _FIX_ANSWER_TOKENS
+        if not budget.can_spend(cost):
+            target.fix_note = "the code budget allows no suggested fix"
+            return
+        budget.tokens += cost
+        variables = {
+            "error": target.error.text[:500],
+            "file": top.file,
+            "excerpt": excerpt,
+            "changes": changes or "none in the window",
+            "max_lines": str(self._policy.fix_max_lines),
+        }
+        got = self._llm.structured(SlotName.SUGGEST_FIX, variables, FixAnswer, trace)
+        if got is None or got.start is None:
+            target.fix_note = "no small fix was clear from these lines"
+            return
+        shown = range(top.excerpt[0][0], top.excerpt[-1][0] + 1)
+        result = fix_diff(
+            top.file,
+            text.splitlines(),
+            shown=shown,
+            start=got.start,
+            end=got.end,
+            lines=[self._redact(line) for line in got.lines],
+            max_lines=self._policy.fix_max_lines,
+            why=self._redact(got.why),
+        )
+        if isinstance(result, SuggestedFix):
+            target.fix = result
+        else:
+            target.fix_note = f"the suggested fix was dropped: {result.why}"
 
     def _line_history(self, placement: Placement, opened_ts: int) -> LineHistory | None:
         """ADR-0026: the commits that recently changed the lines around the error."""
@@ -371,5 +518,7 @@ __all__ = [
     "CodeSource",
     "CodeTrail",
     "DeepBudget",
+    "FixAnswer",
     "LineSource",
+    "RerankOrder",
 ]
