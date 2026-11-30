@@ -336,6 +336,7 @@ from supportagent.domain.plugins import (
 from supportagent.domain.promotion import PromotionGate
 from supportagent.domain.quality import DEFAULT_GATES, QualityGate, SplitCase, split_violations
 from supportagent.domain.readiness import ReadinessPolicy
+from supportagent.domain.recovery import RecoveryOptions, RecoveryStep, observed_starts
 from supportagent.domain.severity import Severity, SeverityStrategy, SourcePrioritySeverity
 from supportagent.domain.signal_detectors import (
     NotProposed,
@@ -3541,6 +3542,8 @@ def api_context_for(  # noqa: PLR0913 — every port the API needs, injectable f
     semantics: TicketSemantics | None = None,
     calibration_in_use: Callable[[], tuple[str, str]] | None = None,
     outcome_labels: Callable[[str | None], list[str]] | None = None,
+    recovery_options: Callable[[str | None], RecoveryOptions] | None = None,
+    observed_steps: Callable[[Mapping[str, object]], list[RecoveryStep]] | None = None,
     flows: Callable[[], Mapping[str, Flow]] | None = None,
     trace: Callable[[str, str, str], tuple[TraceRun, TraceAnswer | None]] | None = None,
     validate_manifest: Callable[[str], str] | None = None,
@@ -3691,6 +3694,9 @@ def api_context_for(  # noqa: PLR0913 — every port the API needs, injectable f
         detector_watches=detector_watches,
         calibration_in_use=calibration_in_use,
         outcome_labels=outcome_labels,
+        recovery_options=recovery_options
+        or (lambda service: RecoveryOptions(recovery_targets(catalog, service), checks=())),
+        observed_steps=observed_steps,
         flows=flows,
         trace=trace,
         schema=SqlSchemaProbe(engine, head=_head_revision()),
@@ -3745,6 +3751,8 @@ def build_api_context(
         promotion_gate=_promotion_gate(config),
         calibration_in_use=lambda: calibration_source(config, engine, clock),
         outcome_labels=_outcome_labels(config, catalog),
+        recovery_options=_recovery_options(config, catalog),
+        observed_steps=_observed_steps(config, catalog, engine, key, clock),
         flows=lambda: {k: f for k, f in load_flows(config).items() if f.reviewed},
         validate_manifest=validate_manifest_text,
         trace=lambda flow, object_id, actor: trace_object(
@@ -3763,6 +3771,79 @@ def _outcome_labels(config: AppConfig, catalog: CatalogView) -> Callable[[str | 
         return [label.id for label in packs.taxonomy(active).labels]
 
     return labels
+
+
+def _recovery_options(
+    config: AppConfig, catalog: CatalogView
+) -> Callable[[str | None], RecoveryOptions]:
+    """ADR-0027 §1: the services a recovery step may name, and the case's packs' checks."""
+    packs = _pack_set(config)
+
+    def options(service: str | None) -> RecoveryOptions:
+        entry = catalog.service(service) if service else None
+        active = packs.active(frozenset(entry.stack) if entry else frozenset())
+        return RecoveryOptions(
+            recovery_targets(catalog, service), checks=tuple(sorted(packs.hypothesis_ids(active)))
+        )
+
+    return options
+
+
+def recovery_targets(catalog: CatalogView, service: str | None) -> tuple[str, ...]:
+    """Every catalog service, the case's service and its neighbours first."""
+    entry = catalog.service(service) if service else None
+    rest = sorted(s.name for s in catalog.services)
+    return tuple(dict.fromkeys([*recovery_neighbours(entry, catalog), *rest]))
+
+
+def recovery_neighbours(entry: ServiceEntry | None, catalog: CatalogView) -> list[str]:
+    """The case's service, what it depends on, and what depends on it."""
+    if entry is None:
+        return []
+    users = sorted(s.name for s in catalog.services if entry.name in s.depends_on)
+    return list(dict.fromkeys([entry.name, *entry.depends_on, *users]))
+
+
+_PROM_NAME = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
+
+
+def _observed_steps(
+    config: AppConfig, catalog: CatalogView, engine: Engine, master_key: bytes, clock: Clock
+) -> Callable[[Mapping[str, object]], list[RecoveryStep]]:
+    """ADR-0027 §1: containers that started while an alert case was open, as suggestions.
+
+    One ``metrics.query`` on the case's trace (audited like any tool call) over the
+    case's service and its neighbours. No metrics tool, or an error: no suggestions.
+    """
+
+    def observed(case: Mapping[str, object]) -> list[RecoveryStep]:
+        entry = catalog.service(str(case.get("service") or ""))
+        names = [n for n in recovery_neighbours(entry, catalog) if _PROM_NAME.match(n)]
+        if entry is None or not names or case.get("origin") != "alert":
+            return []
+        uow = SqlUnitOfWork(engine)
+        query = f'max by (service) (container_start_time_seconds{{service=~"{"|".join(names)}"}})'
+        try:
+            with uow:
+                tools = build_tool_registry(
+                    config, events=_event_sink(uow, master_key, clock), ids=UlidIdGenerator(),
+                    clock=clock,
+                )  # fmt: skip
+                if "metrics.query" not in tools.names:
+                    return []
+                trace = TraceContext(config.tenant.id, str(case["trace_id"]), "recovery_hint")
+                result = tools.call("metrics.query", {"query": query}, entry, trace)
+                uow.commit()
+        except (ToolError, ExternalServiceError):
+            return []
+        series = result.data.get("series")
+        return observed_starts(
+            series if isinstance(series, list) else [],
+            opened_ts=int(str(case.get("opened_ts") or 0)),
+            until_ts=int(clock.now().timestamp()),
+        )
+
+    return observed
 
 
 def calibration_source(config: AppConfig, engine: Engine, clock: Clock) -> tuple[str, str]:

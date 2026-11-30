@@ -37,6 +37,7 @@ from supportagent.domain.events import EventKind
 from supportagent.domain.ids import IdPrefix
 from supportagent.domain.model.event import Event
 from supportagent.domain.model.ticket import ChangeRecord
+from supportagent.domain.recovery import NO_RECOVERY, Recovery
 from supportagent.domain.severity import Severity
 from supportagent.domain.shadow import agreement
 from supportagent.domain.takeover import is_human_actor
@@ -221,16 +222,20 @@ class FeedbackService:
         case_id: str,
         *,
         resolved_by: str,
-        classification: str,
-        severity: Severity,
+        classification: str | None,
+        severity: Severity | None,
         cause: Literal["right", "wrong"] | None,
         drill: bool,
+        false_alarm: bool = False,
+        recovery: Recovery = NO_RECOVERY,
     ) -> None:
         """ADR-0024: a case with no ticket, resolved by a person who records its outcome.
 
         The same moment as a ticket's resolution, with the person's labels instead of
         the ticket's diffs. ``cause`` is their verdict on the RCA's supported cause
-        (``None``: it supported none). Joins the caller's unit of work.
+        (``None``: it supported none). A false alarm has no label: it calibrates
+        nothing and gives the shadow record none. ``recovery`` is what they did and
+        how they knew it worked (ADR-0027 §1). Joins the caller's unit of work.
         """
         with self._uow:
             now = self._clock.now()
@@ -242,13 +247,16 @@ class FeedbackService:
                     "resolution": "resolved",
                     "source": "case",
                     "classification": classification,
-                    "severity": severity.value,
+                    "severity": severity.value if severity is not None else None,
                     "cause": cause,
                     "drill": drill,
+                    "false_alarm": false_alarm,
+                    "recovery": recovery.as_dict(),
                     "first_human_action_at": now.isoformat(),
                 },
             )
-            self._fill_shadow(case_id, classification, severity, now)
+            if not false_alarm:
+                self._fill_shadow(case_id, classification, severity, now)
             self._uow.commit()
 
     def _fill_shadow(

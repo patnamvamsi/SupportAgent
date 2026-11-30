@@ -18,6 +18,13 @@ from supportagent.adapters.fakes.oidc import FakeOIDC
 from supportagent.app.live_proof import LiveProof
 from supportagent.domain.model.readiness import ReadinessGates
 from supportagent.domain.outcomes import AlertOutcome
+from supportagent.domain.recovery import (
+    NO_RECOVERY,
+    Recovery,
+    RecoveryStep,
+    observed_starts,
+    recovery_from,
+)
 from supportagent.evals.readiness import (
     alert_observations,
     assess_alert_outcomes,
@@ -97,9 +104,11 @@ def _status(db: Any, case_id: str) -> str:
         )
 
 
-def _client(db: Any, clock: Any, ids: Any, master_key: bytes) -> tuple[Any, FakeOIDC]:
+def _client(db: Any, clock: Any, ids: Any, master_key: bytes, **extra: Any) -> tuple[Any, FakeOIDC]:
     oidc = FakeOIDC()
-    http = make_client(db, clock, ids, master_key, oidc, outcome_labels=lambda _: list(_LABELS))
+    http = make_client(
+        db, clock, ids, master_key, oidc, outcome_labels=lambda _: list(_LABELS), **extra
+    )
     return http, oidc
 
 
@@ -151,6 +160,8 @@ def test_a_person_resolves_a_ticketless_case_with_its_outcome(
         "severity": "P2",
         "cause": "right",
         "drill": True,
+        "false_alarm": False,
+        "recovery": {"steps": [], "confirmed_by": None, "check": None},
         "first_human_action_at": None,
     }
     assert tuple(shadow) == ("runtime/down", "P2", 0), "the label held; the severity didn't"
@@ -186,6 +197,105 @@ def test_only_a_ticketless_case_and_a_permitted_person(
     refused = _post(viewer, "case_v", classification="runtime/down", severity="P1", cause="right")
     assert refused.status_code == 403
     assert _status(db, "case_v") == "triaged"
+
+
+def _feedback(db: Any, case_id: str) -> dict[str, Any]:
+    with db.connect() as conn:
+        return dict(
+            json.loads(
+                conn.execute(
+                    sa.text("SELECT payload FROM feedback WHERE case_id = :c AND kind = 'outcome'"),
+                    {"c": case_id},
+                ).scalar_one()
+            )
+        )
+
+
+def test_a_false_alarm_resolves_without_a_label_and_calibrates_nothing(
+    db: Any, clock: Any, ids: Any, master_key: bytes
+) -> None:
+    _seed_case(db, "case_f")
+    http, oidc = _client(db, clock, ids, master_key)
+    login(http, oidc, ADA)
+    assert "a false alarm" in http.get("/ui/cases/case_f").text
+    done = _post(http, "case_f", classification="", severity="", false_alarm="on")
+    assert done.status_code == 303, done.text[:300]
+    assert _status(db, "case_f") == "resolved"
+    payload = _feedback(db, "case_f")
+    assert payload["false_alarm"] is True
+    assert (payload["classification"], payload["severity"]) == (None, None)
+    with db.connect() as conn:
+        human = conn.execute(
+            sa.text("SELECT human_classification FROM shadow_records WHERE case_id = 'case_f'")
+        ).scalar()
+    assert human is None, "a false alarm gives the shadow record no label"
+    assert LiveProof(uow=SqlUnitOfWork(db), tenant_id=TENANT).alert_outcomes() == []
+
+
+def test_recovery_steps_are_recorded_with_the_outcome(
+    db: Any, clock: Any, ids: Any, master_key: bytes
+) -> None:
+    """ADR-0027 §1: picked from known kinds and catalog services; observed rows pre-filled."""
+    _seed_case(db, "case_r")
+    seen = [RecoveryStep("service_restart", "payments", observed=True)]
+    http, oidc = _client(db, clock, ids, master_key, observed_steps=lambda _: seen)
+    login(http, oidc, ADA)
+    page = http.get("/ui/cases/case_r").text
+    assert "What you did to recover" in page and ">seen<" in page
+    assert '<option value="payments" selected>' in page, "the observed step is pre-filled"
+
+    base = {"classification": "runtime/down", "severity": "P1", "cause": "right"}
+    unknown = _post(http, "case_r", **base, step_kind_0="service_stop", step_target_0="nope",
+                    confirmed_by="alert_resolved")  # fmt: skip
+    assert unknown.status_code != 303 and "isn&#39;t a catalog service" in unknown.text
+    unconfirmed = _post(
+        http, "case_r", **base, step_kind_0="service_stop", step_target_0="payments"
+    )
+    assert unconfirmed.status_code != 303 and "how you knew" in unconfirmed.text
+    assert _status(db, "case_r") == "triaged"
+
+    done = _post(
+        http, "case_r", **base,
+        step_kind_0="service_stop", step_target_0="payments",
+        step_kind_1="service_restart", step_target_1="payments", step_observed_1="1",
+        confirmed_by="alert_resolved",
+    )  # fmt: skip
+    assert done.status_code == 303, done.text[:300]
+    assert _feedback(db, "case_r")["recovery"] == {
+        "steps": [
+            {"kind": "service_stop", "target": "payments", "observed": False},
+            {"kind": "service_restart", "target": "payments", "observed": True},
+        ],
+        "confirmed_by": "alert_resolved",
+        "check": None,
+    }
+
+
+def test_observed_starts_inside_the_case_window_only() -> None:
+    series = [
+        {"labels": {"service": "feed"}, "value": 1_000.0},
+        {"labels": {"service": "consumer"}, "value": 900.0},
+        {"labels": {"service": "old"}, "value": 10.0},
+        {"labels": {}, "value": 950.0},
+    ]
+    steps = observed_starts(series, opened_ts=500, until_ts=2_000)
+    assert [(s.target, s.kind, s.observed) for s in steps] == [
+        ("consumer", "service_restart", True),
+        ("feed", "service_restart", True),
+    ], "oldest first; a start before the case opened isn't suggested"
+
+
+def test_a_check_must_be_one_of_the_case_packs() -> None:
+    def pick(**kw: Any) -> Recovery:
+        return recovery_from(["service_restart"], ["feed"], set(), services={"feed"},
+                             checks={"compose_stalled"}, **kw)  # fmt: skip
+
+    assert pick(confirmed_by="check", check="compose_stalled").check == "compose_stalled"
+    with pytest.raises(ValueError, match="isn't a check"):
+        pick(confirmed_by="check", check="made_up")
+    assert recovery_from([""], [""], set(), confirmed_by="", check="", services=(), checks=()) == (
+        NO_RECOVERY
+    )
 
 
 # --- readiness and calibration from recorded outcomes ------------------------------------

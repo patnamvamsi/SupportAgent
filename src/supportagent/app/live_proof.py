@@ -148,7 +148,7 @@ class LiveProof:
                 case_id = str(row["id"])
                 doc = recorded.get(case_id)
                 if doc is None or case_id in seen or not isinstance(doc.get("classification"), str):
-                    continue
+                    continue  # a false alarm has no label: it calibrates nothing
                 seen.add(case_id)
                 artifact = json.loads(row["artifact_json"] or "{}")
                 decision = json.loads(row["decision_json"] or "{}")

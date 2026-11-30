@@ -412,6 +412,9 @@ details.intro > summary { margin-bottom: .3rem; }
 .seal-box form.outcome label { display: grid; gap: .25rem; }
 .seal-box form.outcome fieldset label { display: flex; gap: .45rem; align-items: center; }
 .seal-box form.outcome label.check { display: flex; gap: .45rem; align-items: center; }
+.seal-box form.outcome fieldset.recovery { display: grid; gap: .45rem; border: 1px solid var(--line); border-radius: 6px; padding: .55rem .65rem; }
+.seal-box form.outcome fieldset.recovery label { display: grid; gap: .25rem; }
+.seal-box .step-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto; gap: .35rem; align-items: center; }
 .seal-box button { justify-content: center; }
 .keys { font-size: .82rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: .3rem .9rem; }
 
