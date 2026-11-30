@@ -73,6 +73,7 @@ class _Workspace(Protocol):
         repos: Sequence[str],
         files: Mapping[str, str],
         commits: Mapping[str, str] | None = None,
+        checkouts: Mapping[str, str] | None = None,
     ) -> None: ...
 
 
@@ -251,7 +252,7 @@ class IngestService:
             max_file_bytes=manifest.budget.max_file_bytes,
         )
         files = {k: self._redact(v) for k, v in found.files.items()}
-        self._ws.replace_repos(found.repos, files, found.commits)
+        self._ws.replace_repos(found.repos, files, found.commits, found.checkouts)
         unreadable = sorted(k for k, why in found.skipped.items() if why.startswith("unreadable"))
         notes = [f"unreadable: {', '.join(unreadable[:5])}"] if unreadable else []
         notes += [f"skipped {k}: {why}" for k, why in sorted(found.skipped.items())][:10]

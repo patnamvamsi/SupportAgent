@@ -349,6 +349,8 @@ After the plan, RCA follows the errors the case's component logged into the syst
 - **Errors.** `logs.search` reads the component's error lines from `rca.code.window_min` before the case opened, as of that time, through the registry (bound, audited, redacted). Stack traces (Python, Java, Node) and ERROR/CRITICAL/FATAL lines are parsed.
 - **Placement.** A trace goes to its innermost frame in the system's code (through the image path, else the longest unique path suffix; library frames skipped). A logged message goes to the string literal that produced it, preferring the logger's module. An ambiguous or unmatched error is listed with why and claims nothing (`test_code_claim_without_excerpt_dropped`).
 - **Claims.** Each placed error is a `C-nn` exhibit (file, line, function, commit, excerpt) with one claim, checked by `entail` against the log line and the excerpt within `rca.code`'s own budget (`test_deep_budget_enforced`, `test_code_frame_located_at_pinned_commit`).
+- **Recent changes (ADR-0026).** For a local checkout, the commits that last changed the excerpt's lines within `rca.code.history_days` before the case, read read-only from its Git objects with dulwich (at most `history_max_commits` per file). Lines are followed back through each revision's diff, so a line that only moved is not a change. A dirty working tree at those lines, a GitHub source or a shallow boundary is noted, never guessed past. The newest change before the case opened is a second claim, `entail`-checked; a change after it is shown and marked, never claimed. Only the short sha, date and redacted subject are shown.
+- **Correlation (C3).** Cases whose code evidence names the same commit changed before each opened are linked on the case page. A link is information only: each case keeps its own RCA, gate and routing (`test_correlation_links_cases_sharing_change`, `test_linked_cases_each_gated`).
 
 ---
 
@@ -894,7 +896,7 @@ automation_actors(tenant_id, sys_user, kind, confirmed_by→users)              
 |---|---|
 | C1 triage | `redact` + `dedup` + `preclass` + `pipeline` (Loop A) + `routing` + `llm` |
 | C2 RCA | `rca` (Loop B) + `kb` (runbook YAML) + `tools` |
-| C3 correlation | `kb/graph` (`shares_change`/`similar`) + `rca` deep — v0.2 |
+| C3 correlation | cases linked by a shared recent change (`domain/code_history.shared_changes`, ADR-0026); `kb/graph` `similar` — v0.2 |
 | C4 comms engine | `comms` (plans as approved proposals; every send an `outbox` row) + field-allowlist DLP (pattern DLP v0.2) |
 | C5 duty loop | `comms/scheduler` (DB lease) + `enrich_page` / `page_recommended` (§14) |
 | C6 job re-run | `rca` (evidenced proposal) + `gate` + `tools` (airflow/gha) — **`cron` deferred** |
@@ -1002,3 +1004,4 @@ These ADRs added subsystems after the v0.0 freeze. Where a row says "ADR", the A
 | [0023](../adr/0023-self-onboarding-instance.md) | Self-onboarding: install, connect, and the instance builds its own graph, catalog and detectors | ADR; [self-onboarding.md](../self-onboarding.md) |
 | [0024](../adr/0024-alerts-only-learning.md) | Alerts-only learning: a person records a ticketless case's outcome; it calibrates labels and builds readiness classes | §8.3, §6.4 |
 | [0025](../adr/0025-admin-ui-evidence-room.md) | The admin UI stays server-rendered, with a vendored 3D explorer | §16 |
+| [0026](../adr/0026-git-history-with-dulwich.md) | Git history read read-only with dulwich: recent changes to the lines involved, and cases linked by a shared change | §5.6, §17 (C3) |

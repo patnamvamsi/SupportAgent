@@ -103,7 +103,8 @@ from supportagent.adapters.files.signal_rules import (
     write_rules,
 )
 from supportagent.adapters.files.taxonomy_loader import load_classification
-from supportagent.adapters.files.workspace import Workspace
+from supportagent.adapters.files.workspace import Workspace, read_checkouts
+from supportagent.adapters.gitsource.history import GitHistory
 from supportagent.adapters.gitsource.reader import GitHubReader, read_local
 from supportagent.adapters.identity.oidc import OIDCClient
 from supportagent.adapters.install import probes as _probes
@@ -2840,17 +2841,22 @@ def _code_trail(config: AppConfig, tools: ToolRegistry) -> CodeTrail | None:
     if not code.enabled:
         return None
     redactor = Redactor(detectors=built_in_detectors())
+    workspace = Path(config.onboarding.workspace)
     return CodeTrail(
         tools=tools,
-        source=WorkspaceCode(Path(config.onboarding.workspace)),
+        source=WorkspaceCode(workspace),
         policy=CodePolicy(
             log_query=code.log_query,
             window_min=code.window_min,
             max_lines=code.max_lines,
             max_errors=code.max_errors,
             max_frames=code.max_frames,
+            history_days=code.history_days,
+            history_max_commits=code.history_max_commits,
+            max_changes=code.max_changes,
         ),
         redact=lambda text: redactor.redact(text).text,
+        history=GitHistory(lambda: read_checkouts(workspace)) if code.history else None,
     )
 
 

@@ -17,6 +17,7 @@ from typing import Any, Protocol, Self
 
 import sqlalchemy as sa
 
+from supportagent.domain.code_history import shared_changes
 from supportagent.domain.errors import NotFound
 from supportagent.domain.events import EventKind
 from supportagent.domain.model.event import Event
@@ -99,6 +100,8 @@ class CaseView:
     rca: dict[str, object] | None = None
     #: BL-004: every customer update for the case, with its outbox outcome.
     comms: list[dict[str, object]] = field(default_factory=list)
+    #: C3 (ADR-0026): other cases whose code evidence names a recent commit this one's does.
+    linked: list[dict[str, object]] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -111,8 +114,12 @@ class CaseView:
             "drafts": self.drafts,
             "rca": self.rca,
             "comms": self.comms,
+            "linked": self.linked,
         }
 
+
+#: C3: how many recent RCA artifacts with code changes are compared for links.
+_LINK_SCAN = 500
 
 _PROPOSAL_SELECT = (
     "SELECT p.id, p.case_id, p.action_kind, p.scope, p.status, p.payload_json, "
@@ -252,6 +259,7 @@ class AdminQueries:
         case = {k: v for k, v in dict(row).items() if k != "decision_json"}
         raw = row["decision_json"]
         decision = json.loads(raw) if raw else None
+        rca = json.loads(str(rca_raw)) if rca_raw else None
         return CaseView(
             case=case,
             decision=decision,
@@ -260,9 +268,49 @@ class AdminQueries:
             event_counts=counts,
             comms_plans=plans,
             drafts=[{k: v for k, v in d.items() if k != "body_json"} for d in drafts],
-            rca=json.loads(str(rca_raw)) if rca_raw else None,
+            rca=rca,
             comms=[{k: v for k, v in c.items() if k != "body_json"} for c in comms],
+            linked=self._linked(case_id, rca),
         )
+
+    def _linked(self, case_id: str, rca: Mapping[str, object] | None) -> list[dict[str, object]]:
+        """C3: cases sharing a recent change with this one. Information only: each
+        case keeps its own RCA, gate and routing (``test_linked_cases_each_gated``)."""
+        if not rca or not shared_changes(rca, [("", rca)]):
+            return []
+        with self._uow:
+            conn = self._uow.connection
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT r.case_id, r.artifact_json, c.service, c.status "
+                        "FROM rca_artifacts r JOIN cases c "
+                        "ON c.id = r.case_id AND c.tenant_id = r.tenant_id "
+                        "WHERE r.tenant_id = :tenant AND r.case_id <> :id "
+                        "AND r.artifact_json LIKE :changed ORDER BY r.created_ts DESC LIMIT :n"
+                    ),
+                    {
+                        "tenant": self._tenant,
+                        "id": case_id,
+                        "changed": '%"after_case"%',
+                        "n": _LINK_SCAN,
+                    },
+                )
+                .mappings()
+                .all()
+            )
+        about = {str(r["case_id"]): r for r in rows}
+        links = shared_changes(
+            rca, [(cid, json.loads(str(r["artifact_json"]))) for cid, r in about.items()]
+        )
+        return [
+            {
+                **link,
+                "service": about[str(link["case"])]["service"],
+                "status": about[str(link["case"])]["status"],
+            }
+            for link in links
+        ]
 
     def cases(
         self, *, service: str | None = None, status: str | None = None, limit: int = 200
