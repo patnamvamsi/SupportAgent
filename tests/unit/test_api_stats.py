@@ -119,3 +119,63 @@ def test_ui_stats_names_the_calibration_in_use(
     _as_viewer(client, oidc, db)
     page = client.get("/ui/stats", params={"window": "all"}).text
     assert "the configured artifact" in page and "fitted with qwen, triage uses claude" in page
+
+
+def _seed_alerts(db: Any) -> None:
+    """Three alert cases: a flap, a re-firing drill, and one still open."""
+    from sqlalchemy import text  # noqa: PLC0415
+
+    from tests.unit.api_support import TENANT  # noqa: PLC0415
+
+    now = 1_790_000_000
+    cases = (
+        ("case_a", "webhook:ProgressStopped", "feed", 0, "triaged", now),
+        ("case_b", "webhook:ProgressStopped", "feed", 3, "resolved", now - 7200),
+        ("case_c", "webhook:ContainerDown", "ticks", 0, "triaged", now),
+    )
+    with db.begin() as conn:
+        for cid, source, service, dups, status, opened in cases:
+            conn.execute(
+                text(
+                    "INSERT INTO cases (id, tenant_id, fingerprint, origin, source, service,"
+                    " status, duplicate_count, opened_ts, last_alert_ts, trace_id)"
+                    " VALUES (:id, :t, :fp, 'alert', :src, :svc, :st, :d, :o, :o, :tr)"
+                ),
+                {"id": cid, "t": TENANT, "fp": f"fp_{cid}", "src": source, "svc": service,
+                 "st": status, "d": dups, "o": opened, "tr": f"tr_{cid}"},
+            )  # fmt: skip
+        resolved = (("case_a", now + 300), ("case_b", now - 7200 + 3600))
+        for cid, at in resolved:
+            conn.execute(
+                text(
+                    "INSERT INTO events (id, tenant_id, trace_id, span_id, kind, actor, status,"
+                    " payload_enc, ts_ms) VALUES (:id, :t, :tr, :span, 'sync', 'webhook', 'ok',"
+                    " :p, :ms)"
+                ),
+                {"id": f"ev_{cid}", "t": TENANT, "tr": f"tr_{cid}",
+                 "span": f"alert_resolved_ev_{cid}", "p": b"x", "ms": at * 1000},
+            )  # fmt: skip
+        conn.execute(
+            text(
+                "INSERT INTO feedback (id, tenant_id, case_id, kind, payload, ts)"
+                " VALUES ('fb_b', :t, 'case_b', 'outcome', :p, :ts)"
+            ),
+            {"t": TENANT, "p": json.dumps({"drill": True, "source": "case"}), "ts": now},
+        )
+
+
+def test_detector_noise_reported(client: TestClient, oidc: FakeOIDC, db: Any) -> None:
+    _seed_alerts(db)
+    _as_viewer(client, oidc, db)
+    rows = client.get("/api/v1/stats/noise?window=all").json()["alerts"]
+    by = {(r["alert"], r["service"]): r for r in rows}
+    feed = by[("ProgressStopped", "feed")]
+    assert (feed["fired"], feed["refires"], feed["resolved_by_source"]) == (2, 3, 2)
+    assert feed["flapped"] == 1, "resolved by the source in 5 minutes, with no outcome"
+    assert (feed["outcomes"], feed["drills"], feed["open"]) == (1, 1, 1)
+    assert feed["flap_rate"] == 0.5
+    ticks = by[("ContainerDown", "ticks")]
+    assert (ticks["fired"], ticks["flapped"], ticks["flap_rate"]) == (1, 0, 0.0)
+    assert rows[0]["alert"] == "ProgressStopped", "noisiest first"
+    page = client.get("/ui/stats?window=all").text
+    assert "Alert noise" in page and "<code>ProgressStopped</code>" in page

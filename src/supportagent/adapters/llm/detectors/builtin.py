@@ -188,3 +188,13 @@ _BUILTIN: list[type] = [
 def built_in_detectors() -> list[SecretDetector]:
     """One instance of each built-in detector (01 §7.13, INV-06)."""
     return [cls() for cls in _BUILTIN]
+
+
+#: WP-207: contact details are what a customer update is often about, so outbound
+#: mode leaves them to the approver and blocks only secrets and card numbers.
+_NOT_OUTBOUND: tuple[type, ...] = (EmailDetector, PhoneE164Detector)
+
+
+def outbound_detectors() -> list[SecretDetector]:
+    """The detectors outbound DLP blocks a customer-facing send on (WP-207)."""
+    return [cls() for cls in _BUILTIN if cls not in _NOT_OUTBOUND]

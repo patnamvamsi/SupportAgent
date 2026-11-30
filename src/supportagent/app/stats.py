@@ -143,6 +143,38 @@ class StatsReport:
         return asdict(self)
 
 
+#: WP-215: an alert the source resolves this soon after it opened, with no outcome
+#: recorded, counts as a flap: likely noise.
+FLAP_S = 600
+
+
+@dataclass(frozen=True, slots=True)
+class AlertNoise:
+    """WP-215 (ADR-0022 "to watch"): how one alert rule behaved on one service.
+
+    Without a person marking a false alarm, noise is measured from what happened:
+    re-fires the case absorbed, and flaps (the source resolved it within
+    :data:`FLAP_S` and nobody recorded an outcome).
+    """
+
+    alert: str
+    service: str | None
+    fired: int
+    refires: int
+    resolved_by_source: int
+    flapped: int
+    outcomes: int
+    drills: int
+    open: int
+
+    @property
+    def flap_rate(self) -> float | None:
+        return _rate(self.flapped, self.fired)
+
+    def as_dict(self) -> dict[str, object]:
+        return {**asdict(self), "flap_rate": self.flap_rate}
+
+
 def percentile(values: Sequence[int], q: float) -> int | None:
     """Nearest-rank percentile: the smallest value with at least ``q`` of the data at or below."""
     if not values:
@@ -252,6 +284,29 @@ class StatsService:
             rca_cases=len(rows), cases_held=sum(1 for n in held if n), claims_held=sum(held)
         )
 
+    def alert_noise(self, *, window: timedelta | None = None) -> list[AlertNoise]:
+        """WP-215: noise per alert rule and service, noisiest first (``/ui/stats``).
+
+        An alert case's rule is its ``source`` after the adapter (``webhook:<alertname>``).
+        """
+        since = None if window is None else int((self._clock.now() - window).timestamp())
+        sql = (
+            "SELECT c.source, c.service, c.opened_ts, c.duplicate_count, c.status, "
+            "(SELECT MIN(e.ts_ms) FROM events e WHERE e.tenant_id = c.tenant_id "
+            "AND e.trace_id = c.trace_id AND e.span_id LIKE 'alert_resolved_%') AS resolved_ms, "
+            "(SELECT f.payload FROM feedback f WHERE f.tenant_id = c.tenant_id "
+            "AND f.case_id = c.id AND f.kind = 'outcome' ORDER BY f.ts DESC LIMIT 1) AS outcome "
+            "FROM cases c WHERE c.tenant_id = :tenant AND c.origin = 'alert'"
+        )
+        if since is not None:
+            sql += " AND c.opened_ts >= :since"
+        groups: dict[tuple[str, str | None], list[sa.RowMapping]] = {}
+        for row in self._fetch(sql, since):
+            alert = str(row["source"] or "alert").split(":", 1)[-1]
+            groups.setdefault((alert, row["service"]), []).append(row)
+        found = [_noise(alert, service, rows) for (alert, service), rows in groups.items()]
+        return sorted(found, key=lambda n: (-(n.flap_rate or 0), -n.refires, -n.fired, n.alert))
+
     def _shadow_rows(self, since: int | None) -> list[sa.RowMapping]:
         sql = (
             "SELECT s.alert_received_ts AS received, s.first_proposal_ts AS first, "
@@ -283,8 +338,33 @@ class StatsService:
             return list(self._uow.connection.execute(sa.text(sql), params).mappings())
 
 
+def _noise(alert: str, service: str | None, rows: Sequence[sa.RowMapping]) -> AlertNoise:
+    resolved = flapped = outcomes = drills = 0
+    for row in rows:
+        outcome = json.loads(row["outcome"]) if row["outcome"] else None
+        if outcome is not None:
+            outcomes += 1
+            drills += bool(outcome.get("drill"))
+        if row["resolved_ms"] is not None:
+            resolved += 1
+            quick = int(row["resolved_ms"]) // 1000 - int(row["opened_ts"]) <= FLAP_S
+            flapped += quick and outcome is None
+    return AlertNoise(
+        alert=alert,
+        service=None if service is None else str(service),
+        fired=len(rows),
+        refires=sum(int(r["duplicate_count"] or 0) for r in rows),
+        resolved_by_source=resolved,
+        flapped=flapped,
+        outcomes=outcomes,
+        drills=drills,
+        open=sum(1 for r in rows if r["status"] != "resolved"),
+    )
+
+
 __all__ = [
     "AgreementStat",
+    "AlertNoise",
     "FatigueStat",
     "LatencyStat",
     "ReadinessHolds",
