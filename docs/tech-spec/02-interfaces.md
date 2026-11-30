@@ -48,6 +48,8 @@ llm:
                                         # unset, it runs on llm.onboarding's model, else classify's
     explain_trace:     {model_id: "<dated-snapshot-id>", timeout_s: 30, max_output_tokens: 800}   # ADR-0021: a trace's cited answer
     check_trace:       {model_id: "<dated-snapshot-id>", timeout_s: 10, max_output_tokens: 50}    # ADR-0021: one sentence against its facts
+    rerank:            {model_id: "<dated-snapshot-id>", timeout_s: 10, max_output_tokens: 100}   # WP-216: orders code exhibits, never adds
+    suggest_fix:       {model_id: "<dated-snapshot-id>", timeout_s: 30, max_output_tokens: 400}   # WP-216: a fix as a diff, never applied
   daily_budget_tokens: 2000000          # spend breaker (v0.1); v0.0 logs only
   onboarding: null                     # ADR-0015: {provider: anthropic|openai, api_key_env, model_id, timeout_s,
                                        # max_output_tokens}: the frontier model onboarding uses when triage's is local
