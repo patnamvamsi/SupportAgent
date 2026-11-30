@@ -487,9 +487,20 @@ class RcaService:
         if self._code is None:
             return None
         deep = DeepBudget(self._deep.max_tool_calls, self._deep.max_errors, self._deep.max_tokens)
-        findings = self._code.follow(case.service, case.opened_ts, deep, trace)
+        about = " ".join(
+            part for part in (case.classification, case.severity, case.summary[:600]) if part
+        )
+        findings = self._code.follow(case.service, case.opened_ts, deep, trace, about=about)
         cited = {e.id: e.cited() for e in findings.evidence}
         self._entail_against(findings.claims, cited, deep, trace)
+        # Part 3: a fix is only suggested where the error's placement held under entail.
+        held = {
+            cite
+            for claim in findings.claims
+            if claim.sendable and "change" not in claim.tags
+            for cite in claim.cites
+        }
+        self._code.suggest_fix(findings, held, deep, trace)
         findings.budget = deep.spent()
         return findings
 
