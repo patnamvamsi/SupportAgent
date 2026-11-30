@@ -1,0 +1,7 @@
+# Causes for TimescaleDB. No inserts at all explains stale data before a failing job does.
+version: 0.1.0
+hypotheses:
+  - id: tsdb_unreachable
+    excludes: [tsdb_ingest_stopped]
+  - id: tsdb_ingest_stopped
+  - id: tsdb_job_failing

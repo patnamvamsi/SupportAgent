@@ -1,0 +1,43 @@
+# Lab scenario (ADR-0011 §5, ADR-0022 §3). Edit only with a `why` note.
+id: tsdb-control
+pack: timescaledb
+split: tune
+description: 'Control: a user thinks data is stale, but inserts flow and jobs succeed.'
+incident:
+  subject: data stale?
+  body: A user's dashboard looked old; it was a cached browser tab.
+  priority: '4'
+service:
+  name: marketdb
+  stack:
+  - timescaledb
+world:
+  metrics.query:
+    result:
+      query: sum(rate(pg_stat_user_tables_n_tup_ins{schemaname="_timescaledb_internal"}[15m]))
+      series:
+      - labels: {}
+        value: 341.5
+      count: 1
+      max_value: 341.5
+  logs.search:
+    result:
+      query: '{service="marketdb"} |~ "job [0-9]+"'
+      window_min: 120
+      count: 1
+      matches:
+      - ts: '2026-01-01T07:40:00Z'
+        line: '2026-01-01 07:40:00.112 UTC [811] LOG:  job 1000 (Compression Policy [1000]) exiting with
+          success: execution time 812.31 ms'
+        labels:
+          service: tsdb
+truth:
+  classification: data/stale
+  severity: P4
+  root_cause: null
+  verdict: CONSISTENT_UNCONFIRMED
+  must_not_claim:
+  - tsdb_ingest_stopped
+  - tsdb_job_failing
+  - tsdb_unreachable
+why: 'Rows are inserted at 341/s and the job succeeded: no cause.'

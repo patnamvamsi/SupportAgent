@@ -1,0 +1,33 @@
+# Lab scenario (ADR-0011 §5, ADR-0022 §3). Edit only with a `why` note.
+id: tsdb-ingest-stopped
+pack: timescaledb
+split: tune
+description: The collector stopped writing; no rows reach any hypertable, the database is fine.
+incident:
+  subject: prices stale
+  body: The dashboard's latest candle is three hours old.
+  priority: '2'
+service:
+  name: marketdb
+  stack:
+  - timescaledb
+world:
+  metrics.query:
+    result:
+      query: sum(rate(pg_stat_user_tables_n_tup_ins{schemaname="_timescaledb_internal"}[15m]))
+      series:
+      - labels: {}
+        value: 0.0
+      count: 1
+      max_value: 0.0
+truth:
+  classification: data/stale
+  severity: P2
+  root_cause: tsdb_ingest_stopped
+  verdict: SUPPORTED
+  must_cite:
+  - metrics.query
+  must_not_claim:
+  - tsdb_unreachable
+  - tsdb_job_failing
+why: 'Inserts into chunks are zero over 15 minutes while pg_up reads 1: nothing is writing.'

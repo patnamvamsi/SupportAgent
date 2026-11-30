@@ -1,0 +1,1 @@
+{"latency_ms": 3448, "raw_text": "{\n  \"classification\": \"batch/failure\",\n  \"severity\": \"P1\",\n  \"summary\": \"All price sync tasks have been failing since 07:45, indicating an ongoing batch job failure.\",\n  \"confidence\": 0.85\n}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 1160, "tokens_out": 247}

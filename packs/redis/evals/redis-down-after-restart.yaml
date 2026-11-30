@@ -1,0 +1,34 @@
+# Lab scenario (ADR-0011 §5, ADR-0022 §3). Edit only with a `why` note.
+id: redis-down-after-restart
+pack: redis
+split: holdout
+description: After a host restart the broker's Redis didn't come back; workers can't fetch tasks.
+incident:
+  subject: workers idle
+  body: 'Workers log consumer: Cannot connect to redis://broker:6379/0: Error 111 connecting. Trying again
+    in 8 seconds.'
+  priority: '2'
+service:
+  name: broker
+  stack:
+  - redis
+world:
+  metrics.query:
+    result:
+      query: max(1 - redis_up)
+      series:
+      - labels: {}
+        value: 1.0
+      count: 1
+      max_value: 1.0
+truth:
+  classification: database/failure
+  severity: P2
+  root_cause: redis_down
+  verdict: SUPPORTED
+  must_cite:
+  - metrics.query
+  must_not_claim:
+  - redis_memory_full
+  - redis_rejecting_clients
+why: 'Held out: the same cause told from the consumer''s side; redis_up is 0.'

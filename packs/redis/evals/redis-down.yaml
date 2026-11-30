@@ -1,0 +1,33 @@
+# Lab scenario (ADR-0011 §5, ADR-0022 §3). Edit only with a `why` note.
+id: redis-down
+pack: redis
+split: tune
+description: The cache container exited; every client gets connection refused.
+incident:
+  subject: session-cache errors
+  body: 'Logins fail: the API logs redis.exceptions.ConnectionError: Error 111 connecting to session-cache:6379.
+    Connection refused.'
+  priority: '2'
+service:
+  name: session-cache
+  stack:
+  - redis
+world:
+  metrics.query:
+    result:
+      query: max(1 - redis_up)
+      series:
+      - labels: {}
+        value: 1.0
+      count: 1
+      max_value: 1.0
+truth:
+  classification: database/failure
+  severity: P2
+  root_cause: redis_down
+  verdict: SUPPORTED
+  must_cite:
+  - metrics.query
+  must_not_claim:
+  - redis_rejecting_clients
+why: 'redis_up is 0: the exporter can''t reach Redis, so it is down, not merely refusing some clients.'

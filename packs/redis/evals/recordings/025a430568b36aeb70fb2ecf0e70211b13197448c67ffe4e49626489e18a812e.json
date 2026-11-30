@@ -1,0 +1,1 @@
+{"latency_ms": 3627, "raw_text": "{\"classification\":\"database/saturation\",\"severity\":\"P2\",\"summary\":\"Redis is reachable but intermittently rejects requests with 'ERR max number of clients reached', indicating client-connection saturation under load.\",\"confidence\":0.95}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 747, "tokens_out": 248}

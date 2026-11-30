@@ -1,0 +1,1 @@
+{"latency_ms": 7153, "raw_text": "{\n  \"classification\": \"data/stale\",\n  \"severity\": \"P3\",\n  \"summary\": \"The dashboard is showing a price candle that is three hours old, indicating stale data while the service appears otherwise up.\",\n  \"confidence\": 0.96\n}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 773, "tokens_out": 432}

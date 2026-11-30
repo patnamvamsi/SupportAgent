@@ -1,0 +1,8 @@
+# ADR-0022 §3: "progress stopped" seen from the store.
+version: 0.1.0
+labels:
+  - id: data/stale
+    description: >-
+      Data stops arriving or stops being refreshed: the newest rows in a store,
+      or the aggregates built from them, are older than they should be, while
+      the store itself is up.

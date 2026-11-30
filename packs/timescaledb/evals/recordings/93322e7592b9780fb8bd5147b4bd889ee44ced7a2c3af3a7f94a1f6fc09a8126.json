@@ -1,0 +1,1 @@
+{"latency_ms": 2530, "raw_text": "{\n  \"classification\": \"database/failure\",\n  \"severity\": \"P1\",\n  \"summary\": \"The TimescaleDB service at host tsdb is refusing TCP connections on port 5432, indicating the database is down or unavailable.\",\n  \"confidence\": 0.96\n}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 798, "tokens_out": 198}

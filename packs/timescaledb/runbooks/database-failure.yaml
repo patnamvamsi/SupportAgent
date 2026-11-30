@@ -1,0 +1,10 @@
+# The time-series database refuses its clients: is it down?
+id: runbook:tsdb-failure
+applies_when: {classification: database/failure}
+budget: {max_tool_calls: 1, max_tokens: 1000, max_hypotheses: 1}
+steps:
+  - id: tsdb-down-failure
+    hypothesis: tsdb_unreachable
+    tool: metrics.query
+    args: {query: "max(1 - pg_up)"}
+    check: 'result.query.contains("pg_up") && result.count > 0 && double(result.max_value) >= 1.0'

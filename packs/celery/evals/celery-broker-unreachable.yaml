@@ -1,0 +1,48 @@
+# Lab scenario (ADR-0011 §5, ADR-0022 §3). Edit only with a `why` note.
+id: celery-broker-unreachable
+pack: celery
+split: tune
+description: The broker went away; the worker retries the connection and runs nothing.
+incident:
+  subject: reports not generated
+  body: Report tasks queued an hour ago haven't run.
+  priority: '3'
+service:
+  name: report-worker
+  stack:
+  - celery
+world:
+  logs.search:
+    result:
+      query: '{service="report-worker"} |~ "(?i)cannot connect to|connection to broker lost|error 111"'
+      window_min: 30
+      count: 3
+      matches:
+      - ts: '2026-01-01T07:50:00Z'
+        line: '[2026-01-01 07:50:00,001: ERROR/MainProcess] consumer: Cannot connect to redis://broker:6379/0:
+          Error 111 connecting to broker:6379. Connection refused.. Trying again in 2.00 seconds... (1/100)'
+        labels:
+          service: worker
+      - ts: '2026-01-01T07:51:00Z'
+        line: '[2026-01-01 07:51:00,001: ERROR/MainProcess] consumer: Cannot connect to redis://broker:6379/0:
+          Error 111 connecting to broker:6379. Connection refused.. Trying again in 4.00 seconds... (2/100)'
+        labels:
+          service: worker
+      - ts: '2026-01-01T07:52:00Z'
+        line: '[2026-01-01 07:52:00,001: ERROR/MainProcess] consumer: Cannot connect to redis://broker:6379/0:
+          Error 111 connecting to broker:6379. Connection refused.. Trying again in 6.00 seconds... (3/100)'
+        labels:
+          service: worker
+truth:
+  classification: queue/not_consumed
+  also_acceptable:
+  - batch/schedule
+  - network/outage
+  severity: P3
+  root_cause: celery_broker_unreachable
+  verdict: SUPPORTED
+  must_cite:
+  - logs.search
+  must_not_claim:
+  - celery_worker_lost
+why: 'The worker logs repeated broker connection failures: tasks wait because nothing consumes them.'

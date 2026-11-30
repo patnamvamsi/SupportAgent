@@ -1,0 +1,1 @@
+{"latency_ms": 3287, "raw_text": "{\n  \"classification\": \"database/saturation\",\n  \"severity\": \"P2\",\n  \"summary\": \"Intermittent cache requests are failing with ERR max number of clients reached, indicating Redis is alive but saturated or overloaded.\",\n  \"confidence\": 0.95\n}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 747, "tokens_out": 232}

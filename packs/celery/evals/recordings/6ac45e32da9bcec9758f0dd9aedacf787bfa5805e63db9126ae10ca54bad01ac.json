@@ -1,0 +1,1 @@
+{"latency_ms": 4970, "raw_text": "{\n  \"classification\": \"queue/not_consumed\",\n  \"severity\": \"P2\",\n  \"summary\": \"Report tasks queued an hour ago have not run, suggesting queued work is not being consumed by workers.\",\n  \"confidence\": 0.92\n}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 1156, "tokens_out": 345}

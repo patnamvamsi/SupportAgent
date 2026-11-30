@@ -1,0 +1,1 @@
+{"latency_ms": 6803, "raw_text": "{\n  \"classification\": \"batch/failure\",\n  \"severity\": \"P2\",\n  \"summary\": \"Nightly export batch jobs are intermittently failing partway through, with some retries succeeding.\",\n  \"confidence\": 0.7\n}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 1159, "tokens_out": 437}

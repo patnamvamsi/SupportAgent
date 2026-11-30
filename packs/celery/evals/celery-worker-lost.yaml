@@ -1,0 +1,41 @@
+# Lab scenario (ADR-0011 §5, ADR-0022 §3). Edit only with a `why` note.
+id: celery-worker-lost
+pack: celery
+split: tune
+description: A task loads too much into memory; the kernel kills the worker child mid-task.
+incident:
+  subject: export tasks failing
+  body: Nightly export tasks fail partway; some succeed on retry.
+  priority: '3'
+service:
+  name: export-worker
+  stack:
+  - celery
+world:
+  logs.search:
+    result:
+      query: '{service="export-worker"} |~ "WorkerLostError|exited prematurely"'
+      window_min: 30
+      count: 2
+      matches:
+      - ts: '2026-01-01T07:50:00Z'
+        line: '[2026-01-01 07:50:12,431: ERROR/MainProcess] Process ''ForkPoolWorker-3'' pid:211 exited
+          with ''signal 9 (SIGKILL)'''
+        labels:
+          service: worker
+      - ts: '2026-01-01T07:51:00Z'
+        line: '[2026-01-01 07:50:12,447: ERROR/MainProcess] Task handler raised error: WorkerLostError(''Worker
+          exited prematurely: signal 9 (SIGKILL) Job: 41.'')'
+        labels:
+          service: worker
+truth:
+  classification: batch/failure
+  severity: P3
+  root_cause: celery_worker_lost
+  verdict: SUPPORTED
+  must_cite:
+  - logs.search
+  must_not_claim:
+  - celery_task_errors
+  - celery_broker_unreachable
+why: 'SIGKILL and WorkerLostError: the process was killed, the task code didn''t raise.'

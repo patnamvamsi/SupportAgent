@@ -1,0 +1,22 @@
+# Celery tasks aren't running: can the workers reach the broker at all?
+id: runbook:celery-not-running
+applies_when: {classification: batch/schedule}
+budget: {max_tool_calls: 2, max_tokens: 2000, max_hypotheses: 2}
+steps:
+  - id: broker-unreachable
+    hypothesis: celery_broker_unreachable
+    tool: logs.search
+    args:
+      query: '{service="{{service}}"} |~ "(?i)cannot connect to|connection to broker lost|error 111"'
+      service: "$service.name"
+      window_min: 30
+    check: 'size(result.matches.filter(m, m.line.contains("Cannot connect to") || m.line.contains("Connection to broker lost"))) >= 2'
+    stop_if: true
+  - id: worker-lost-backlog
+    hypothesis: celery_worker_lost
+    tool: logs.search
+    args:
+      query: '{service="{{service}}"} |~ "WorkerLostError|exited prematurely"'
+      service: "$service.name"
+      window_min: 30
+    check: 'size(result.matches.filter(m, m.line.contains("WorkerLostError") || m.line.contains("exited prematurely"))) >= 1'

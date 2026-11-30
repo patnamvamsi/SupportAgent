@@ -1,0 +1,1 @@
+{"latency_ms": 7170, "raw_text": "{\n  \"classification\": \"data/stale\",\n  \"severity\": \"P2\",\n  \"summary\": \"Raw data is current but the hourly rollup is stale after 04:00, indicating a data refresh or continuous aggregate job issue rather than a database outage.\",\n  \"confidence\": 0.95\n}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 784, "tokens_out": 504}

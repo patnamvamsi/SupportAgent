@@ -1,0 +1,50 @@
+# Lab scenario (ADR-0011 §5, ADR-0022 §3). Edit only with a `why` note.
+id: celery-task-errors
+pack: celery
+split: tune
+description: A changed upstream response makes every sync task raise KeyError.
+incident:
+  subject: sync tasks failing
+  body: All price sync tasks have failed since 07:45.
+  priority: '2'
+service:
+  name: sync-worker
+  stack:
+  - celery
+world:
+  logs.search:
+    result:
+      query: '{service="sync-worker"} |~ "raised unexpected"'
+      window_min: 30
+      count: 4
+      matches:
+      - ts: '2026-01-01T07:50:00Z'
+        line: '[2026-01-01 07:50:01,002: ERROR/ForkPoolWorker-1] Task app.tasks.sync_prices[9b1] raised
+          unexpected: KeyError(''price'')'
+        labels:
+          service: worker
+      - ts: '2026-01-01T07:51:00Z'
+        line: '[2026-01-01 07:51:01,002: ERROR/ForkPoolWorker-2] Task app.tasks.sync_prices[9b2] raised
+          unexpected: KeyError(''price'')'
+        labels:
+          service: worker
+      - ts: '2026-01-01T07:52:00Z'
+        line: '[2026-01-01 07:52:01,002: ERROR/ForkPoolWorker-1] Task app.tasks.sync_prices[9b3] raised
+          unexpected: KeyError(''price'')'
+        labels:
+          service: worker
+      - ts: '2026-01-01T07:53:00Z'
+        line: '[2026-01-01 07:53:01,002: ERROR/ForkPoolWorker-2] Task app.tasks.sync_prices[9b4] raised
+          unexpected: KeyError(''price'')'
+        labels:
+          service: worker
+truth:
+  classification: batch/failure
+  severity: P2
+  root_cause: celery_task_errors
+  verdict: SUPPORTED
+  must_cite:
+  - logs.search
+  must_not_claim:
+  - celery_worker_lost
+why: Every run raises the same exception from the task code; no worker was killed.

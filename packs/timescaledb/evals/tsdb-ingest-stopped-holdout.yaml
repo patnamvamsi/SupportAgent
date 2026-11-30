@@ -1,0 +1,33 @@
+# Lab scenario (ADR-0011 §5, ADR-0022 §3). Edit only with a `why` note.
+id: tsdb-ingest-stopped-holdout
+pack: timescaledb
+split: holdout
+description: After a network change the sensors' gateway can't reach the database; inserts stop.
+incident:
+  subject: no new sensor readings
+  body: Readings in the readings table stopped at 05:12; the database answers queries normally.
+  priority: '2'
+service:
+  name: sensordb
+  stack:
+  - timescaledb
+world:
+  metrics.query:
+    result:
+      query: sum(rate(pg_stat_user_tables_n_tup_ins{schemaname="_timescaledb_internal"}[15m]))
+      series:
+      - labels: {}
+        value: 0.0
+      count: 1
+      max_value: 0.0
+truth:
+  classification: data/stale
+  severity: P2
+  root_cause: tsdb_ingest_stopped
+  verdict: SUPPORTED
+  must_cite:
+  - metrics.query
+  must_not_claim:
+  - tsdb_unreachable
+  - tsdb_job_failing
+why: 'Held out: other domain wording; zero chunk inserts with the database up.'

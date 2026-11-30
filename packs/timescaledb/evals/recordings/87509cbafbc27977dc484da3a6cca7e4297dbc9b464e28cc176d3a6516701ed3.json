@@ -1,0 +1,1 @@
+{"latency_ms": 5901, "raw_text": "{\n  \"classification\": \"data/stale\",\n  \"severity\": \"P4\",\n  \"summary\": \"The reported stale dashboard was caused by a cached browser tab rather than an actual data freshness issue.\",\n  \"confidence\": 0.55\n}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 778, "tokens_out": 397}

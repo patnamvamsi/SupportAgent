@@ -1,0 +1,46 @@
+# Lab scenario (ADR-0011 §5, ADR-0022 §3). Edit only with a `why` note.
+id: tsdb-cagg-refresh-failing
+pack: timescaledb
+split: tune
+description: Raw ticks arrive, but the hourly continuous aggregate's refresh job fails every run.
+incident:
+  subject: hourly chart not updating
+  body: Raw data looks current, but the hourly rollup stopped at 04:00.
+  priority: '3'
+service:
+  name: metricsdb
+  stack:
+  - timescaledb
+world:
+  logs.search:
+    result:
+      query: '{service="metricsdb"} |~ "job [0-9]+"'
+      window_min: 120
+      count: 3
+      matches:
+      - ts: '2026-01-01T07:40:00Z'
+        line: '2026-01-01 07:40:00.112 UTC [811] LOG:  job 1002 (Refresh Continuous Aggregate Policy [1002])
+          threw an error'
+        labels:
+          service: tsdb
+      - ts: '2026-01-01T07:41:00Z'
+        line: '2026-01-01 07:40:00.113 UTC [811] ERROR:  could not resize shared memory segment: No space
+          left on device'
+        labels:
+          service: tsdb
+      - ts: '2026-01-01T07:42:00Z'
+        line: '2026-01-01 07:41:00.120 UTC [815] LOG:  job 1002 (Refresh Continuous Aggregate Policy [1002])
+          threw an error'
+        labels:
+          service: tsdb
+truth:
+  classification: data/stale
+  severity: P3
+  root_cause: tsdb_job_failing
+  verdict: SUPPORTED
+  must_cite:
+  - logs.search
+  must_not_claim:
+  - tsdb_ingest_stopped
+  - tsdb_unreachable
+why: The refresh policy's job throws an error on each run; ingest itself isn't shown stopped.

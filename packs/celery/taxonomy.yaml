@@ -1,0 +1,8 @@
+# A Celery queue whose tasks nobody consumes (distinct from python-postgres's
+# queue/backlog, where consumers run but fall behind).
+version: 0.1.0
+labels:
+  - id: queue/not_consumed
+    description: >-
+      Tasks or messages wait in a queue and nothing consumes them: the workers
+      can't reach the broker, or none are running, so queued work never starts.

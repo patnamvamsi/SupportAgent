@@ -1,0 +1,13 @@
+{
+  "cases": {
+    "tsdb-cagg-refresh-failing": true,
+    "tsdb-control": true,
+    "tsdb-ingest-stopped": true,
+    "tsdb-ingest-stopped-holdout": true,
+    "tsdb-unreachable": true
+  },
+  "model_id": "qwen/qwen3.8-27b",
+  "pack": "timescaledb",
+  "samples": 1,
+  "v": 1
+}

@@ -1,0 +1,26 @@
+# Data stopped arriving: does anything insert into the hypertables, and are the
+# background jobs (aggregate refresh, compression) failing?
+id: runbook:tsdb-data-stale
+applies_when: {classification: data/stale}
+budget: {max_tool_calls: 3, max_tokens: 2000, max_hypotheses: 3}
+steps:
+  - id: tsdb-down
+    hypothesis: tsdb_unreachable
+    tool: metrics.query
+    args: {query: "max(1 - pg_up)"}
+    check: 'result.query.contains("pg_up") && result.count > 0 && double(result.max_value) >= 1.0'
+    stop_if: true
+  - id: ingest-stopped
+    hypothesis: tsdb_ingest_stopped
+    tool: metrics.query
+    args: {query: 'sum(rate(pg_stat_user_tables_n_tup_ins{schemaname="_timescaledb_internal"}[15m]))'}
+    check: 'result.query.contains("_timescaledb_internal") && result.count > 0 && double(result.max_value) == 0.0'
+    stop_if: true
+  - id: job-failing
+    hypothesis: tsdb_job_failing
+    tool: logs.search
+    args:
+      query: '{service="{{service}}"} |~ "job [0-9]+"'
+      service: "$service.name"
+      window_min: 120
+    check: 'size(result.matches.filter(m, m.line.contains("threw an error") || m.line.contains("exiting with failure"))) >= 1'

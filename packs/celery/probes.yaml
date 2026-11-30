@@ -1,0 +1,24 @@
+# One probe per hypothesis, over the worker's logs (logs.search). Checks read the
+# lines Celery itself writes, not just the count.
+probes:
+  celery_broker_unreachable:
+    tool: logs.search
+    args:
+      query: '{service="{{service}}"} |~ "(?i)cannot connect to|connection to broker lost|error 111"'
+      service: "$service.name"
+      window_min: 30
+    check: 'size(result.matches.filter(m, m.line.contains("Cannot connect to") || m.line.contains("Connection to broker lost"))) >= 2'
+  celery_worker_lost:
+    tool: logs.search
+    args:
+      query: '{service="{{service}}"} |~ "WorkerLostError|exited prematurely"'
+      service: "$service.name"
+      window_min: 30
+    check: 'size(result.matches.filter(m, m.line.contains("WorkerLostError") || m.line.contains("exited prematurely"))) >= 1'
+  celery_task_errors:
+    tool: logs.search
+    args:
+      query: '{service="{{service}}"} |~ "raised unexpected"'
+      service: "$service.name"
+      window_min: 30
+    check: 'size(result.matches.filter(m, m.line.contains("raised unexpected"))) >= 3'

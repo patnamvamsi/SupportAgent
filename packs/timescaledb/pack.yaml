@@ -1,0 +1,17 @@
+# ADR-0022 §3 (WP-214): TimescaleDB, on Postgres. Data only.
+id: timescaledb
+version: 0.1.0
+description: "TimescaleDB: ingest into hypertables stopped, background jobs failing, the database unreachable"
+applies_to:
+  stack: ["timescaledb"]
+taxonomy: taxonomy.yaml
+hypotheses: hypotheses.yaml
+preclass: preclass_rules.yaml
+runbooks: runbooks/
+probes: probes.yaml
+prompts: {classify: classify.md}
+plan_order: 10
+tools:
+  - metrics.query
+  - logs.search
+evals: evals/

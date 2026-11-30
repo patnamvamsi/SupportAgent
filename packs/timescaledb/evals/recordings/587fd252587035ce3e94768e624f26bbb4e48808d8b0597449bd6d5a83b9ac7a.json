@@ -1,0 +1,1 @@
+{"latency_ms": 2242, "raw_text": "{\n  \"classification\": \"database/failure\",\n  \"severity\": \"P1\",\n  \"summary\": \"A database service on host \\\"tsdb\\\" is refusing TCP connections on port 5432, indicating the database is down or unavailable.\",\n  \"confidence\": 0.95\n}", "resolved_model": "qwen/qwen3.8-27b", "tokens_in": 798, "tokens_out": 174}

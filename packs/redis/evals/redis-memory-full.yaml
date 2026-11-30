@@ -1,0 +1,32 @@
+# Lab scenario (ADR-0011 §5, ADR-0022 §3). Edit only with a `why` note.
+id: redis-memory-full
+pack: redis
+split: tune
+description: maxmemory reached with a noeviction policy; writes fail with OOM.
+incident:
+  subject: task queue writes failing
+  body: 'Producers log: OOM command not allowed when used memory > ''maxmemory''. New jobs are not queued.'
+  priority: '2'
+service:
+  name: queue-redis
+  stack:
+  - redis
+world:
+  metrics.query:
+    result:
+      query: max(redis_memory_used_bytes / (redis_memory_max_bytes > 0))
+      series:
+      - labels: {}
+        value: 0.998
+      count: 1
+      max_value: 0.998
+truth:
+  classification: database/saturation
+  severity: P2
+  root_cause: redis_memory_full
+  verdict: SUPPORTED
+  must_cite:
+  - metrics.query
+  must_not_claim:
+  - redis_down
+why: 'Used memory is 99.8% of maxmemory: writes are refused for memory, and Redis is up.'

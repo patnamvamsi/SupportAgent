@@ -4,6 +4,7 @@
 plugins:
   - {id: airflow, version: 0.1.1, sha256: 8ee7e1813b42817d39fa3f4ed6d6f8605bbfcaa6ada4a6bae7fda6889241ed13}
   - {id: angular, version: 0.1.0, sha256: 1ccc924dc33d967964991e7cc5f7ac3ab87c3f1be04f509332252f73ba683b39}
+  - {id: celery, version: 0.1.0, sha256: c4e7634c3f3b804a7304b536b39bb6a657347f400f936db00d2f5ad717a086ce}
   - {id: data-quality, version: 0.2.0, sha256: 03361cb1805a24699afff6a37f91635b7b20955e121ea9eb1f34890680b308ad}
   - {id: docker-compose, version: 0.2.0, sha256: e713eddffb34f5cae1fb123d86b810b00c1a25a4002170991a2a7213a184271b}
   - {id: github, version: 0.1.0, sha256: 23d806711072233c92f5f32aa977249a44be960021cd27fef8adc1bcc8a3b44a}
@@ -17,6 +18,8 @@ plugins:
   - {id: python-postgres, version: 1.2.0, sha256: 08b3a06d925f7d9385ddaae40bdc5c1fffbf1458d28c600f614958d9c9dad98a}
   - {id: python-runtime, version: 0.1.0, sha256: 68c54f0dadabe9090a12ab8011f6bd16dcd615d3ff5ed6f6a5c09fe45fe14620}
   - {id: rabbitmq, version: 0.1.1, sha256: b8005117f917f3dbb1c6ff2267081d8d1a01f60491960be9faa196f44f63026c}
+  - {id: redis, version: 0.1.0, sha256: 4e2c2660c53e97e1df7a10636fe39ab37f417d298470aa84a7afdcb14ce0909c}
   - {id: snowflake, version: 0.2.0, sha256: 184deb9dd4b83b3535df01f12898c650b11552b9fc9686955734a149b4d2abb2}
   - {id: spark, version: 0.2.0, sha256: 2260c289a4df69bf5c33d2e6a48364f9cd2cacaba0890dfc797ac4b8e7952fd2}
   - {id: streamlit, version: 0.2.0, sha256: 20681842789e744f7715c251c97849685490584b0c98ceee1dd82ab64d4bdade}
+  - {id: timescaledb, version: 0.1.0, sha256: 4614ec01ff4ecfdfdf00d9b751ee6087e28cf1712324d0ccbbd4791cc0e729c0}

@@ -1,0 +1,6 @@
+# Causes for Celery workers. Without a broker nothing runs, so it is checked first.
+version: 0.1.0
+hypotheses:
+  - id: celery_broker_unreachable
+  - id: celery_worker_lost
+  - id: celery_task_errors

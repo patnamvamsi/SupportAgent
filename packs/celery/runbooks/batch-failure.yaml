@@ -1,0 +1,22 @@
+# Celery tasks fail: is the worker process being killed, or do the tasks raise?
+id: runbook:celery-task-failure
+applies_when: {classification: batch/failure}
+budget: {max_tool_calls: 2, max_tokens: 2000, max_hypotheses: 2}
+steps:
+  - id: worker-lost
+    hypothesis: celery_worker_lost
+    tool: logs.search
+    args:
+      query: '{service="{{service}}"} |~ "WorkerLostError|exited prematurely"'
+      service: "$service.name"
+      window_min: 30
+    check: 'size(result.matches.filter(m, m.line.contains("WorkerLostError") || m.line.contains("exited prematurely"))) >= 1'
+    stop_if: true
+  - id: task-errors
+    hypothesis: celery_task_errors
+    tool: logs.search
+    args:
+      query: '{service="{{service}}"} |~ "raised unexpected"'
+      service: "$service.name"
+      window_min: 30
+    check: 'size(result.matches.filter(m, m.line.contains("raised unexpected"))) >= 3'

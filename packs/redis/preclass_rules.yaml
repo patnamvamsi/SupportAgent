@@ -1,0 +1,9 @@
+# Deterministic signals: the first matching rule labels the case.
+version: 0.1.0
+rules:
+  - when: {body: "(?i)redis.{0,40}(connection refused|is down|not reachable|unreachable|error 111)|could not connect to redis|redis\\.exceptions\\.ConnectionError"}
+    label: database/failure
+  - when: {body: "(?i)OOM command not allowed|maxmemory|max number of clients reached"}
+    label: database/saturation
+  - when: {subject: "(?i)^Redis(Down|Unavailable)|redis (is )?down"}
+    label: database/failure
