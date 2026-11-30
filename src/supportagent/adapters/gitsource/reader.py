@@ -125,7 +125,9 @@ def read_local(  # noqa: PLR0913 — the source and its limits
         raise ConfigError(f"no directory matches {spec!r}")  # noqa: TRY003
     for root in roots:
         into.repos.append(root.name)
-        into.commits.update(checkout_commits(root, root.name))
+        for key, (sha, where) in _checkouts(root, root.name).items():
+            into.commits[key] = sha
+            into.checkouts[key] = str(where)
         for path in _walk(root, into, root.name, exclude):
             rel = path.relative_to(root).as_posix()
             if never_read(rel) or not path_matches(rel, globs) or excluded(rel, exclude):
@@ -150,7 +152,11 @@ def checkout_commits(root: Path, repo: str) -> dict[str, str]:
     ``packed-refs``); nothing is run, so a checkout's own Git configuration is
     never in play. A checkout whose commit can't be read is left out.
     """
-    found: dict[str, str] = {}
+    return {key: sha for key, (sha, _) in _checkouts(root, repo).items()}
+
+
+def _checkouts(root: Path, repo: str) -> dict[str, tuple[str, Path]]:
+    found: dict[str, tuple[str, Path]] = {}
     level = [root]
     for depth in range(_CHECKOUT_DEPTH + 1):
         below: list[Path] = []
@@ -158,7 +164,7 @@ def checkout_commits(root: Path, repo: str) -> dict[str, str]:
             sha = head_commit(here / ".git")
             if sha is not None:
                 rel = here.relative_to(root).as_posix()
-                found[repo if rel == "." else f"{repo}/{rel}"] = sha
+                found[repo if rel == "." else f"{repo}/{rel}"] = (sha, here.resolve())
             if depth < _CHECKOUT_DEPTH:
                 try:
                     below.extend(

@@ -583,6 +583,11 @@ class RcaCode(DomainModel):
     max_frames: int = Field(default=3, ge=1, le=10)
     #: ``entail`` tokens for the code claims, apart from the runbook's budget.
     max_tokens: int = Field(default=1200, ge=0)
+    #: ADR-0026: recent changes to the lines involved, from a local checkout's history.
+    history: bool = True
+    history_days: int = Field(default=30, ge=1, le=365)
+    history_max_commits: int = Field(default=50, ge=1, le=500)
+    max_changes: int = Field(default=3, ge=1, le=10)
 
 
 class Rca(DomainModel):

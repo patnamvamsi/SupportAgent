@@ -389,6 +389,10 @@ details.intro > summary { margin-bottom: .3rem; }
 .excerpt .ln b { display: inline-block; min-width: 3.4em; padding-right: .8em; text-align: right; color: var(--muted); font-weight: 400; user-select: none; }
 .excerpt .ln.hit { background: var(--seal-tint); }
 .excerpt .ln.hit b { color: var(--seal); font-weight: 700; }
+.exhibits.code .changes { grid-column: 2 / 4; margin: .3rem 0 0; padding: 0; list-style: none; font-size: .84rem; }
+.exhibits.code .changes li { padding: .1rem 0; overflow-wrap: anywhere; }
+.exhibits.code .changes li.after { color: var(--muted); }
+.linked { margin: .6rem 0 0; font-size: .88rem; }
 .logline summary { cursor: pointer; font-size: .82rem; color: var(--muted); }
 .logline pre { margin: .25rem 0 0; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); }
 .claim { margin: .35rem 0; padding: .45rem .65rem; border-radius: 6px; background: var(--sunk); }

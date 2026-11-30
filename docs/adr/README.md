@@ -29,6 +29,7 @@ The spec in [../spec/ARCHITECTURE.md](../spec/ARCHITECTURE.md) is frozen for the
 | [0023](0023-self-onboarding-instance.md) | Self-onboarding: install, connect, and the instance does the rest | accepted |
 | [0024](0024-alerts-only-learning.md) | An alerts-only system learns from outcomes a person records on the case | accepted |
 | [0025](0025-admin-ui-evidence-room.md) | The admin UI stays server-rendered and adds a vendored 3D explorer | accepted |
+| [0026](0026-git-history-with-dulwich.md) | Read Git history with dulwich, read-only, for code-aware RCA | accepted |
 
 ## Naming
 

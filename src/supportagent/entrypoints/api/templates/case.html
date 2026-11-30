@@ -94,10 +94,14 @@
           <pre class="excerpt" aria-label="{{ top.file }}, lines {{ top.excerpt[0][0] }} to {{ top.excerpt[-1][0] }}">{% for n, text in top.excerpt %}<span class="ln{{ ' hit' if n == top.line else '' }}"><b>{{ n }}</b>{{ text }}</span>{% endfor %}</pre>
           {% if e.located | length > 1 %}<span class="why">Called from {% for loc in e.located[1:] %}<code>{{ loc.file }}:{{ loc.line }}</code>{% if loc.function %} in <code>{{ loc.function }}</code>{% endif %}{{ ", " if not loop.last }}{% endfor %}.</span>{% endif %}
           {% else %}<span class="why">{{ e.why }}.</span>{% endif %}
+          {% if e.changes %}<ul class="changes" aria-label="Recent changes to these lines">{% for ch in e.changes %}
+            <li{% if ch.after_case %} class="after"{% endif %}><code>{{ ch.commit[:12] }}</code> <span class="muted">{{ ch.date }}</span> {{ ch.subject or "(no subject)" }} <span class="muted">· line{{ "s" if ch.lines | length > 1 }} {{ ch.lines | join(", ") }}{% if ch.after_case %} · after the case opened{% endif %}</span></li>{% endfor %}
+          </ul>{% elif e.history %}<span class="why muted">Recent changes: {{ e.history }}.</span>{% endif %}
           {% if e.log %}<details class="logline"><summary>The log line</summary><pre>{{ e.log }}</pre></details>{% endif %}
         </li>{% endfor %}
       </ul>
       {% elif c.rca.code and c.rca.code.note %}<p class="muted">In the code: {{ c.rca.code.note }}.</p>{% endif %}
+      {% if c.linked %}<p class="linked">Shares a recent change with {% for l in c.linked %}<a href="/ui/cases/{{ l.case }}"><code>{{ l.case }}</code></a> <span class="muted">({{ l.service or "no service" }}, {{ l.status }}; commit {% for sha in l.commits %}<code>{{ sha[:12] }}</code>{{ ", " if not loop.last }}{% endfor %})</span>{{ ", " if not loop.last }}{% endfor %}. Each case keeps its own RCA and approvals.</p>{% endif %}
       {% for claim in c.rca.claims %}
       <p class="claim{% if 'contradicted' in claim.tags %} contradicted{% elif not claim.sendable %} speculation{% endif %}">{% for s in claim.cites or [] %}{% if ex.get(s) %}<span class="tag">{{ ex[s] }}</span> {% endif %}{% endfor %}{{ claim.text }}
       {% if "contradicted" in claim.tags %}: <strong>contradicted by its evidence; never sent</strong>{% elif not claim.sendable %} <span class="muted">(speculation)</span>{% endif %}</p>

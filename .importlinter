@@ -40,6 +40,8 @@ forbidden_modules =
     openai
     # ADR-0004: YAML parsing lives at the config/adapters boundary only.
     yaml
+    # ADR-0026: Git history is read in adapters/gitsource only.
+    dulwich
 
 [importlinter:contract:ports-protocol-only]
 name = ports-protocol-only
@@ -76,6 +78,8 @@ forbidden_modules =
     openai
     # ADR-0004: YAML parsing lives at the config/adapters boundary only.
     yaml
+    # ADR-0026: Git history is read in adapters/gitsource only.
+    dulwich
 
 [importlinter:contract:app-no-adapters]
 name = app-no-adapters
@@ -186,3 +190,22 @@ source_modules =
 forbidden_modules =
     supportagent.adapters.servicenow
     supportagent.adapters.fakes.servicenow
+
+[importlinter:contract:git-history-private]
+name = git-history-private
+type = forbidden
+# ADR-0026: dulwich reads Git history read-only, in adapters/gitsource only.
+# Direct imports only: bootstrap wires GitHistory, so bootstrap -> gitsource ->
+# dulwich is the intended path.
+allow_indirect_imports = True
+source_modules =
+    supportagent.app
+    supportagent.config
+    supportagent.evals
+    supportagent.entrypoints
+    supportagent.bootstrap
+    supportagent.adapters.files
+    supportagent.adapters.db
+    supportagent.adapters.tools
+forbidden_modules =
+    dulwich

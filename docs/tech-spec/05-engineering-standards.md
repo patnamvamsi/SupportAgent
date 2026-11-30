@@ -17,7 +17,7 @@ These rules are binding for every PR, human or agent. CI enforces most of them; 
 | Pre-commit | ruff, mypy (changed files), gitleaks, `lint-imports` | `.pre-commit-config.yaml` |
 | Task runner | `make check` = lint + typecheck + architecture + unit/property + contract + invariants[sqlite] | |
 
-Runtime dependencies are limited to: `fastapi`, `uvicorn`, `jinja2`, `pydantic`, `pydantic-settings`, `sqlalchemy`, `alembic`, `psycopg[binary]`, `httpx`, `typer`, `structlog`, `cryptography`, `python-ulid`, `authlib` (OIDC), `cel-python` (v0.1), and the provider SDKs `anthropic` / `openai` (behind adapters). Adding any other runtime dependency needs an ADR.
+Runtime dependencies are limited to: `fastapi`, `uvicorn`, `jinja2`, `pydantic`, `pydantic-settings`, `sqlalchemy`, `alembic`, `psycopg[binary]`, `httpx`, `typer`, `structlog`, `cryptography`, `python-ulid`, `authlib` (OIDC), `cel-python` (v0.1), the provider SDKs `anthropic` / `openai` (behind adapters), and `dulwich` (read-only Git history, `adapters/gitsource` only, ADR-0026). Adding any other runtime dependency needs an ADR.
 
 ---
 

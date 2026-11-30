@@ -31,6 +31,7 @@ dependencies = [
     "anthropic>=0.34",
     "openai>=1.30",
     "pyyaml>=6.0.3",
+    "dulwich>=1.2",
 ]
 
 [project.optional-dependencies]

@@ -33,6 +33,8 @@ class IngestedFiles:
     repos: list[str] = field(default_factory=list)
     #: WP-216: ``<repo>`` or ``<repo>/<dir>`` (a checkout inside it) -> the commit read.
     commits: dict[str, str] = field(default_factory=dict)
+    #: ADR-0026: each local checkout's directory, for reading its history at RCA time.
+    checkouts: dict[str, str] = field(default_factory=dict)
 
     @property
     def truncated(self) -> bool:

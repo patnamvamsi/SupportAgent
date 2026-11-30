@@ -30,6 +30,7 @@ from supportagent.domain.onboarding import IngestedPage
 _STATE = "ingest.json"
 #: WP-216: ``<repo>`` or ``<repo>/<checkout dir>`` -> the commit its files were read at.
 COMMITS = "commits.json"
+CHECKOUTS = "checkouts.json"
 _EMPTY_HISTORY = {
     "incidents": "[]",
     "problems": "[]",
@@ -115,17 +116,20 @@ class Workspace:
         repos: Sequence[str],
         files: Mapping[str, str],
         commits: Mapping[str, str] | None = None,
+        checkouts: Mapping[str, str] | None = None,
     ) -> None:
-        """Each repository's files, replacing what was read before, and the commits read."""
-        known = {
-            k: v
-            for k, v in self.commits().items()
-            if not any(k == r or k.startswith(r + "/") for r in repos)
-        }
-        known.update(commits or {})
-        (self.root / COMMITS).write_text(
-            json.dumps(known, indent=2, sort_keys=True) + "\n", "utf-8"
-        )
+        """Each repository's files, replacing what was read before, the commits read
+        and (ADR-0026) where each local checkout is."""
+        for name, given in ((COMMITS, commits), (CHECKOUTS, checkouts)):
+            known = {
+                k: v
+                for k, v in _read_map(self.root / name).items()
+                if not any(k == r or k.startswith(r + "/") for r in repos)
+            }
+            known.update(given or {})
+            (self.root / name).write_text(
+                json.dumps(known, indent=2, sort_keys=True) + "\n", "utf-8"
+            )
         git = self.sources / "git"
         for repo in repos:
             target = git / _safe(repo)
@@ -142,7 +146,15 @@ class Workspace:
 
 
 def read_commits(root: Path) -> dict[str, str]:
-    path = root / COMMITS
+    return _read_map(root / COMMITS)
+
+
+def read_checkouts(root: Path) -> dict[str, str]:
+    """ADR-0026: each local checkout's key in the snapshot -> its directory."""
+    return _read_map(root / CHECKOUTS)
+
+
+def _read_map(path: Path) -> dict[str, str]:
     if not path.is_file():
         return {}
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -156,4 +168,4 @@ def _safe(key: str) -> Path:
     return Path(*rel.parts)
 
 
-__all__ = ["COMMITS", "Workspace", "read_commits"]
+__all__ = ["CHECKOUTS", "COMMITS", "Workspace", "read_checkouts", "read_commits"]

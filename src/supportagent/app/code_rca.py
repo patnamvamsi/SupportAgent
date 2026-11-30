@@ -17,17 +17,30 @@ excerpt around its line, and one claim cites it. That claim goes through
 can't be placed on one line is still listed, with why, but makes no claim:
 there is no code claim without an excerpt.
 
+Part 2 (ADR-0026): for each placed error, the commits that recently changed the
+lines around it, read from the checkout's Git history at the pinned commit
+(:mod:`supportagent.domain.code_history`). The newest change before the case
+opened is a second claim, `entail`-checked like the first. A change after the
+case opened is shown and marked; it can't be the cause.
+
 None of this changes RCA's outcome: it says where in the code, not what caused
 the case. It has its own budget (:class:`DeepBudget`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
 
+from supportagent.domain.code_history import (
+    LineChange,
+    LineHistory,
+    NoHistory,
+    Revision,
+    changes_to,
+)
 from supportagent.domain.code_trail import CodeRoot, LoggedError, Placement, errors_in, locate
 from supportagent.domain.errors import DomainValidationError, ToolError
 from supportagent.domain.model.catalog import ServiceEntry
@@ -52,6 +65,10 @@ class CodePolicy:
     max_lines: int = 100
     max_errors: int = 3
     max_frames: int = 3
+    #: ADR-0026: how far back to look for changes to the lines, and how much to read.
+    history_days: int = 30
+    history_max_commits: int = 50
+    max_changes: int = 3
 
 
 @dataclass(slots=True)
@@ -84,6 +101,14 @@ class CodeSource(Protocol):
     def commits(self) -> Mapping[str, str]: ...
 
 
+class LineSource(Protocol):
+    """A file's revisions newest first from a commit (ADR-0026); raises NoHistory."""
+
+    def revisions(
+        self, file: str, commit: str, *, since: int, limit: int
+    ) -> Iterable[Revision]: ...
+
+
 class _LogTools(Protocol):
     @property
     def names(self) -> frozenset[str]: ...
@@ -110,6 +135,9 @@ class CodeEvidence:
     placement: Placement
     #: ``at`` of the newest occurrence, as the log store reported it.
     seen: str = ""
+    #: ADR-0026: recent changes to the lines around it (``None``: not looked up).
+    history: LineHistory | None = None
+    opened_ts: int = 0
 
     @property
     def located(self) -> bool:
@@ -125,6 +153,16 @@ class CodeEvidence:
             "line": top.line if top else None,
             "function": top.function if top else None,
             "code": [f"{n}: {text}" for n, text in top.excerpt] if top else [],
+            "changes": [
+                {
+                    "commit": c.sha[:12],
+                    "date": _date(c.ts),
+                    "days_before_case": _days_before(c.ts, self.opened_ts),
+                    "subject": c.subject,
+                    "lines": list(c.lines),
+                }
+                for c in (self.history.changes if self.history else ())
+            ],
         }
 
     def as_dict(self) -> dict[str, object]:
@@ -148,6 +186,10 @@ class CodeEvidence:
                 for loc in self.placement.located
             ],
             "why": self.placement.why or None,
+            "changes": [c.as_dict(self.opened_ts) for c in self.history.changes]
+            if self.history
+            else [],
+            "history": (self.history.note or None) if self.history else None,
         }
 
 
@@ -175,11 +217,13 @@ class CodeTrail:
         source: CodeSource,
         policy: CodePolicy,
         redact: Callable[[str], str],
+        history: LineSource | None = None,
     ) -> None:
         self._tools = tools
         self._source = source
         self._policy = policy
         self._redact = redact
+        self._history = history
 
     def follow(
         self, service: ServiceEntry | None, opened_ts: int, budget: DeepBudget, trace: TraceContext
@@ -222,15 +266,55 @@ class CodeTrail:
         for n, error in enumerate(recent, start=1):
             placement = locate(error, roots, files, commits, max_frames=self._policy.max_frames)
             evidence = CodeEvidence(f"code-{n}", error, placement, seen.get(error.line, ""))
+            evidence.opened_ts = opened_ts
+            evidence.history = self._line_history(placement, opened_ts)
             findings.evidence.append(evidence)
-            claim = _claim(service.name, evidence)
-            if claim is not None:
-                findings.claims.append(claim)
+            for claim in (_claim(service.name, evidence), _change_claim(evidence)):
+                if claim is not None:
+                    findings.claims.append(claim)
         if not errors:
             findings.note = (
                 f"no error logged in the {self._policy.window_min} minutes before the case"
             )
         return findings
+
+    def _line_history(self, placement: Placement, opened_ts: int) -> LineHistory | None:
+        """ADR-0026: the commits that recently changed the lines around the error."""
+        if self._history is None or not placement.located:
+            return None
+        top = placement.located[0]
+        if not top.excerpt:
+            return None
+        if top.commit is None:
+            return LineHistory(note="the commit the code was read at isn't known")
+        policy = self._policy
+        try:
+            revisions = self._history.revisions(
+                top.file,
+                top.commit,
+                since=opened_ts - policy.history_days * 86_400,
+                limit=policy.history_max_commits,
+            )
+            found = changes_to(
+                (n for n, _ in top.excerpt),
+                dict(top.excerpt),
+                revisions,
+                max_changes=policy.max_changes,
+            )
+        except NoHistory as exc:
+            return LineHistory(note=str(exc))
+        return LineHistory(
+            tuple(LineChange(c.sha, c.ts, self._redact(c.subject), c.lines) for c in found.changes),
+            found.note,
+        )
+
+
+def _date(ts: int) -> str:
+    return datetime.fromtimestamp(ts, UTC).date().isoformat()
+
+
+def _days_before(ts: int, opened_ts: int) -> int:
+    return (opened_ts - ts) // 86_400
 
 
 def _oldest_first(matches: object) -> list[tuple[str, str]]:
@@ -260,6 +344,24 @@ def _claim(service: str, evidence: CodeEvidence) -> Claim | None:
     return Claim(text=text, cites=[evidence.id], tags={"code"})
 
 
+def _change_claim(evidence: CodeEvidence) -> Claim | None:
+    """ADR-0026: the newest change before the case to the lines around a placed error."""
+    if evidence.history is None or not evidence.placement.located:
+        return None
+    before = [c for c in evidence.history.changes if c.ts <= evidence.opened_ts]
+    if not before:
+        return None
+    top, change = evidence.placement.located[0], before[0]
+    which = f"line {top.line}" if top.line in change.lines else f"the lines around line {top.line}"
+    days = _days_before(change.ts, evidence.opened_ts)
+    when = "the day the case opened" if days == 0 else f"{days} day(s) before the case opened"
+    text = (
+        f"In {top.file}, {which} last changed in commit {change.sha[:12]} "
+        f"on {_date(change.ts)}, {when}"
+    )
+    return Claim(text=text, cites=[evidence.id], tags={"code", "change"})
+
+
 __all__ = [
     "ERROR_FILTER",
     "LOG_TOOL",
@@ -269,4 +371,5 @@ __all__ = [
     "CodeSource",
     "CodeTrail",
     "DeepBudget",
+    "LineSource",
 ]
