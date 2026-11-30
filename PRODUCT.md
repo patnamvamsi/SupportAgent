@@ -37,7 +37,7 @@ Success for the UI: a person understands the supported system and the agent's re
 
 - Server: FastAPI + Jinja templates under `src/supportagent/entrypoints/api/`; static files served by the app at `/static/`.
 - CSP is strict and stays: `script-src 'self'; style-src 'self'`; no inline script or style; forms post to self with a CSRF token.
-- Interactivity may go as far as needed, including a client-side app, provided every dependency is free and open source and vendored (served from `/static`, never a CDN). No paid frameworks, libraries or services.
+- Interactivity may go as far as needed within ADR-0025: pages stay server-rendered, with JavaScript as enhancement (no SPA framework, no client-side router). Every dependency is free and open source and vendored (served from `/static`, never a CDN). No paid frameworks, libraries or services.
 - Wanted (maintainer, 2026-11-28):
   - a super-interactive knowledge graph with a 3D presentation of key elements; drill into a node to reveal more nodes and details;
   - showcase how the agent makes decisions (the triage branches, RCA evidence, approvals);

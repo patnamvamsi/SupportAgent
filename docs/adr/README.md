@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-The spec in [../spec/ARCHITECTURE.md](../spec/ARCHITECTURE.md) is frozen for the v0.0 build. From here on, any change to it is an ADR in this folder, attached to the code PR that implements the change. The PR updates the spec text and adds the ADR in the same commit.
+The spec in [../spec/ARCHITECTURE.md](../spec/ARCHITECTURE.md) is frozen for the v0.0 build. From here on, any change to it is an ADR in this folder, attached to the code PR that implements the change. The PR updates the spec text and adds the ADR in the same commit. From ADR-0015 on, it also adds the ADR to the spec's [amendments table](../spec/ARCHITECTURE.md#20-amendments-adr-0015-and-later) (`test_spec_names_every_accepted_adr`).
 
 | ADR | Title | Status |
 |---|---|---|

@@ -2,7 +2,9 @@
 
 **This is the normative spec.** Where the three documents disagree, this one wins. [ROADMAP.md](ROADMAP.md) says *when* and *what ships*; [CAPABILITIES.md](CAPABILITIES.md) is the capability registry + tier definitions. This document fixes the **contracts, guarantees (as testable invariants), data model, and component behavior**. Schemas here are the source of truth.
 
-> **Status: FROZEN for v0.0 build.** This document incorporates three adversarial design reviews. The invariants in §2 are the *only* guarantees we make, and each has a test ID. From here on, changes go through an **ADR attached to the code PR that implements them** ([`docs/adr/NNNN-*.md`](../adr/)), not through another document revision. The decision history lives in [CHANGELOG.md](../CHANGELOG.md), not in the spec body.
+> **Status: frozen for the v0.0 build, then amended by ADRs.** This document incorporates three adversarial design reviews. The invariants in §2 are the *only* guarantees we make, and each has a test ID. Every later change is an **ADR attached to the code PR that implements it** ([`docs/adr/NNNN-*.md`](../adr/)), and that PR updates the text here in the same commit. The decision history lives in [CHANGELOG.md](../CHANGELOG.md), not in the spec body.
+>
+> **Amendments since the freeze:** ADR-0001 to ADR-0014 changed existing sections ([ADR index](../adr/README.md)). ADR-0015 onwards added whole subsystems; the [amendments table](#20-amendments-adr-0015-and-later) names each one and the sections it touches. Where a subsystem has no section of its own yet, its ADR is the contract and this document points to it. A unit test (`test_spec_names_every_accepted_adr`) fails if an accepted ADR is missing from that table.
 >
 > **Provisional numbers:** every numeric threshold in this document (gate thresholds, confidence floors, SLO budgets, cadence defaults, promotion rates) is marked **(prov.)** where it appears. It is a starting value to be **re-set from v0.0 shadow data** on the design partner's real tickets, via an ADR — not a commitment made before data exists.
 
@@ -339,6 +341,15 @@ The change-induced prior (Google SRE App C ≈ 68% of outages change-induced —
 - **Retrieval weights** (`cfg.retrieval.weights` over the §5.2 components) affect **injection order only** — never admissibility of evidence. Admissibility is the step's CEL `check` + the entailment check (§5.4).
 - **Re-ranking** (§5.2) is a bounded, logged slot (local cross-encoder or LLM-judge); it orders candidates, it does not create them.
 
+### 5.6 Code-aware RCA (ADR-0022 §5)
+
+After the plan, RCA follows the errors the case's component logged into the system's own code. It is evidence of *where*, never a cause on its own, and it never changes the outcome.
+
+- **Pinned code.** Onboarding reads each repository at a commit and records it (`commits.json`): a local checkout's commit is read from its `.git` files (no git binary runs), a GitHub source's from the branch head. The graph step records each component's code directory and its path in the image (`code_map.json`, from the Compose build context and the Dockerfile's `COPY`/`WORKDIR`).
+- **Errors.** `logs.search` reads the component's error lines from `rca.code.window_min` before the case opened, as of that time, through the registry (bound, audited, redacted). Stack traces (Python, Java, Node) and ERROR/CRITICAL/FATAL lines are parsed.
+- **Placement.** A trace goes to its innermost frame in the system's code (through the image path, else the longest unique path suffix; library frames skipped). A logged message goes to the string literal that produced it, preferring the logger's module. An ambiguous or unmatched error is listed with why and claims nothing (`test_code_claim_without_excerpt_dropped`).
+- **Claims.** Each placed error is a `C-nn` exhibit (file, line, function, commit, excerpt) with one claim, checked by `entail` against the log line and the excerpt within `rca.code`'s own budget (`test_deep_budget_enforced`, `test_code_frame_located_at_pinned_commit`).
+
 ---
 
 ## 6. Gate, outbox, and comms — real enforcement
@@ -552,6 +563,7 @@ CREATE TABLE comms (                              -- the comms HISTORY / renderi
 - **Grants are DB-only and authoritative, and their lifecycle is in the schema.** `supportagent grants request --from config` writes `policy_grants` rows with `status='requested'` and `requested_by='config:<sha>'`. Those rows are **not enforceable**, because the trigger requires `status='approved'`. An `admin` approves a row in the UI, which sets `status`, `granted_by`, `granted_at_ts`, and `valid_to_ts` (anchored at approval time). The table CHECK requires `granted_by <> requested_by`. **An edit to YAML never directly creates an enforceable row.**
 - **Scopes are literal strings, exact-match only.** `scope` names one concrete target, for example `airflow:dag:nightly-sync` or `gha:repo:acme/prod-api:workflow:deploy.yml:rerun_failed_only`. There is **no glob or pattern matching anywhere in the enforcement path**: the trigger compares with `=`. A YAML request containing a pattern is **expanded at request time** against the service catalog into one literal row per concrete target, each approved individually or in a reviewed batch. A new target therefore needs a new grant, which is the point.
 - **First-run setup: default T1 grants are customer-approved, not vendor-seeded.** "T1 policy-allowed by default" means that `supportagent doctor --setup` writes `requested` grants for the default T1 kinds (`work_note`, `enrich_page`, `watch_list_add_internal`), scoped to the catalog's services: one literal `service:<name>:<kind>` row per service and kind, which is also the scope T1 proposals carry ([ADR-0005](../adr/0005-t1-grant-scope-per-service.md)). The customer's first admin approves them in a single setup screen. Until then T1 actions queue as proposals like anything else, so no grant exists that a customer human did not approve.
+- **Role permissions** (`domain/rbac.py`): `view` for every role; `hand_back`, `record_outcome` (ADR-0024), `review_knowledge` and `trace` (ADR-0021) for analyst and up; `decide_proposal` for approver and up; `administer` for admin. Each is checked against the role assignment's scope (the case's service).
 - **No self-approval** is enforced by `trg_no_self_approval` (§6.2) for proposals and by the `granted_by <> requested_by` CHECK for grants (`test_self_approval_blocked`). It ships in v0.0.
 - **Two-person rule** for high-risk kinds (`job_rerun`, `create_ticket_customer`): two distinct `approver_id` rows are required. This is **v0.2** (C21 full).
 - **A ticket comment is never an approval channel.** A customer commenting on their own ticket would otherwise be a privilege-escalation path. Approvals go through the authenticated admin surface only, bound to the exact `payload_hash`.
@@ -606,7 +618,11 @@ Feedback is captured **at defined moments**, not scraped opportunistically:
 
 - **`approval`**: the approver's reason on approve/reject (free text, required on reject). This is the highest-signal, cheapest data we have.
 - **`diff`**: proposal versus reality. The human's *actual* action in ServiceNow (field change, state change, action taken), taken from the **per-change history** (§8.1) with its actor and paired with the proposal it contradicted or confirmed. Auto-captured from the **resolve-time form** where present.
-- **`outcome`**: resolved/reopened plus final classification, at case close.
+- **`outcome`**: resolved/reopened plus final classification, at case close. A case with **no ticket** (an alert case, ADR-0024) gets its outcome from a person on the case page instead:
+  - they record the real label and severity, whether a cause the RCA supported was the real one, and whether the case was a drill (drills count, and stay flagged);
+  - it takes a signed-in person with `record_outcome` (analyst and up, §6.4) over the case's service. The agent never records an outcome, and **an alert resolving is not an outcome**;
+  - it writes the same `outcome` row and event as a ticket's resolution. It may be recorded while the alert still fires.
+  - Each recorded outcome is one calibration observation in the same rows as ticket outcomes, under the same floor (§4.2). On a system with no incident history, each outcome label is also a readiness class (ADR-0024 §3).
 
 All three are `events` rows (append-only, tenant-scoped, trace-linked), the same store as the rest of the system, so replay shows feedback in context. This is the input to the caged, de-prioritized learning loop (§10).
 
@@ -882,7 +898,7 @@ automation_actors(tenant_id, sys_user, kind, confirmed_by→users)              
 | C4 comms engine | `comms` (plans as approved proposals; every send an `outbox` row) + field-allowlist DLP (pattern DLP v0.2) |
 | C5 duty loop | `comms/scheduler` (DB lease) + `enrich_page` / `page_recommended` (§14) |
 | C6 job re-run | `rca` (evidenced proposal) + `gate` + `tools` (airflow/gha) — **`cron` deferred** |
-| C7 service requests | `routing` (request rows) + `kb/catalog` + `outbox` |
+| C7 service requests | `routing` (request rows) + `kb/catalog` + `outbox` — v0.3 (ADR-0022 §8) |
 | C8 ticket ops | `outbox` + `tools/servicenow` + `sync` (§8) |
 | C9 MCP integration | `tools/mcp_client` (deferred until a customer needs it) |
 | C10 skill docs | `kb` (runbook YAML + prose) + retrieval |
@@ -898,6 +914,12 @@ automation_actors(tenant_id, sys_user, kind, confirmed_by→users)              
 | C20 alert-storm handling | `dedup` + `case_groups` (deterministic grouping, no LLM, §4.3) + LLM spend breaker (§11) |
 | C21 approver RBAC + no-self-approval | `gate` + `rbac` + `trg_no_self_approval` (§6.2, §6.4); two-person rule v0.2 |
 | C22 value baseline | `shadow` + `stats`: **counterfactual (shadow)** and **assisted treatment-vs-control delta (live)** as separate first-class outputs, mode recorded (§8.4) |
+| C23 onboarding + plugins | `app/ingest`, `app/graph`, `app/readiness_store`, `app/onboarding_control` (autopilot) + `plugins/` (data) — ADR-0015/0016/0017 |
+| C24 live evidence + shadow replay | `app/live_proof` + `app/replay` + `evals/readiness` — ADR-0018/0020 |
+| C25 credential binding | `app/access_binding` — ADR-0019 |
+| C26 transaction tracing | `app/tracing` + `app/trace_answer` — ADR-0021 |
+| C27 signal intake + detectors | `domain/alertmanager` + `app/webhooks` (intake), `app/detector_review` + `app/detector_eval` — ADR-0022 |
+| C28 self-onboarding | `app/onboarding_control` + `app/system_view` + `adapters/install` — ADR-0023 |
 
 ---
 
@@ -957,6 +979,26 @@ The invariants are **enforced in CI by tests, not by prose**, and every invarian
 | INV-04/INV-05 failure | `SUPPORTAGENT_FAULT_INJECT=llm_timeout,sn_500,gha_500` → **100% safe default, 0 crashes** | fault-injection job |
 | storm soak | 1,000-alert burst across many fingerprints → **0 duplicate cases, LLM calls ≤ groups + headroom, 0 double-sends (effectively-once)** | soak job |
 | sync | overlap-window poll picks up same-second and late-committed updates; a human change hidden behind an integration-user write is still detected; automation assignment is not takeover | `test_sync_same_second_not_missed`, `test_sync_human_change_behind_echo_detected`, `test_sync_automation_assign_not_takeover` |
-| docs | every action-kind name in the docs exists in `core/kinds.py`; every CHANGELOG "where it landed" anchor resolves | `test_docs_action_kinds_canonical`, `test_changelog_anchors_resolve` |
+| docs | every action-kind name in the docs exists in `core/kinds.py`; every CHANGELOG "where it landed" anchor resolves; every accepted ADR from 0015 on is in §20 | `test_docs_action_kinds_canonical`, `test_changelog_anchors_resolve`, `test_spec_names_every_accepted_adr` |
 
 **All of the above are CI gates, not manual demos.** A red gate blocks merge. Week 1 of v0.0 starts by committing these tests as **failing tests**; from then on the invariant suite *is* the spec, and this table is its index.
+
+---
+
+## 20. Amendments (ADR-0015 and later)
+
+These ADRs added subsystems after the v0.0 freeze. Where a row says "ADR", the ADR is the contract until a section here absorbs it.
+
+| ADR | What it adds | Where it lands |
+|---|---|---|
+| [0015](../adr/0015-system-onboarding-and-plugins.md) | System onboarding: the instance learns the system (system graph), asks for the access it lacks, and proves readiness from history; everything pluggable is a plugin | §3 components (ADR), §5.3 graph, §7 tools via plugins, §11 the onboarding lab; [self-onboarding.md](../self-onboarding.md) |
+| [0016](../adr/0016-plugins-are-data.md) | Plugins are data: declared capabilities and declarative extractors, so a new stack needs no core code | ADR; §7 |
+| [0017](../adr/0017-onboarding-autopilot.md) | Onboarding autopilot: one command, resumable; the `onboarding` trace | §15 events (`onboarding`) |
+| [0018](../adr/0018-live-evidence-capture.md) | Live evidence capture: past incidents replayed from the system's own tools, as of each incident | ADR; §11 |
+| [0019](../adr/0019-credential-binding.md) | Credential binding: a credential is stored only once proven read-only | ADR; §7 |
+| [0020](../adr/0020-shadow-replay.md) | Shadow replay: readiness also asks whether the pipeline would route the case | ADR; §4.2 calibration, §11 |
+| [0021](../adr/0021-transaction-tracing.md) | Transaction tracing: where a business object is, and where it should be; the `trace` permission | ADR; §6.4 |
+| [0022](../adr/0022-v0-2-sre-on-live-signals.md) | v0.2 re-scoped to SRE on live signals: alert intake, detectors, code-aware RCA, runbooks and acting; the proving ground never named in the core | ADR; [ROADMAP v0.2](ROADMAP.md), §5.6 code-aware RCA |
+| [0023](../adr/0023-self-onboarding-instance.md) | Self-onboarding: install, connect, and the instance builds its own graph, catalog and detectors | ADR; [self-onboarding.md](../self-onboarding.md) |
+| [0024](../adr/0024-alerts-only-learning.md) | Alerts-only learning: a person records a ticketless case's outcome; it calibrates labels and builds readiness classes | §8.3, §6.4 |
+| [0025](../adr/0025-admin-ui-evidence-room.md) | The admin UI stays server-rendered, with a vendored 3D explorer | §16 |

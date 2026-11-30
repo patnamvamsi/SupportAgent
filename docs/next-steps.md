@@ -1,4 +1,4 @@
-# Next steps (as of 2026-11-20)
+# Next steps (as of 2026-11-30)
 
 > **2026-11-20: v0.2 is re-scoped by [ADR-0022](adr/0022-v0-2-sre-on-live-signals.md).** 0.1.0 is released. Item 1.4's "first real system" is now the proving ground for v0.2: SRE on live signals (alert intake, an opt-in exporter stack, onboarding-proposed detectors, code-aware RCA, recovery runbooks), with every system-specific item kept as the deployment's data and every incident reproduced generically on System D. The work packages are WP-211 to WP-218 in [12-wp-v0.2.md](tech-spec/12-wp-v0.2.md), in that order. The sections below are the record of v0.1's path.
 
@@ -19,7 +19,11 @@ Where SupportAgent stands after ADR-0015 (onboarding and plugins), ADR-0016 (plu
 
 It ends with what's needed from a person, ranked by the incident weight each item holds back. Re-running continues where it stopped.
 
-Three reference systems (Java/Oracle, data platform, Node/MongoDB/RabbitMQ) are its regression tests. They are synthetic. **No real system has been onboarded yet.**
+Three reference systems (Java/Oracle, data platform, Node/MongoDB/RabbitMQ) are its regression tests. They are synthetic.
+
+**Status words.** A system is *deployed* when an instance runs against it and receives its signals; *onboarded* when onboarding has run end to end (graph, catalog, detectors, access) and a person has reviewed it; *ready* for an incident class when that class passes readiness (the lab bar, 0 false causes and shadow routing 75%, §1.3). A case on a class that isn't ready goes to the safe default.
+
+**The proving ground (ADR-0022), as of 2026-11-30:** deployed and onboarded (self-onboarded, its catalog and facts reviewed, 4 detectors enabled); the first real alert, a stopped container run as a drill on 2026-11-27, opened the right case with a supported RCA. **Ready: 0 classes**, so routing stays at the safe default until people record outcomes (ADR-0024; about 16 confirmed per label at the 0.80 floor).
 
 ## 1. The path to a real system (in order)
 
@@ -71,16 +75,16 @@ Readiness runs the lab harness: the real classifier and RCA, with tools from evi
 - Prove `onboard ingest --refresh` plus `onboard run` on a real system, on a schedule.
 - Alert storms in the replay: the histories hold tickets only.
 
-### 1.4 A first real system (waiting on the maintainer)
+### 1.4 A first real system (*in progress*: the proving ground, ADR-0022)
 
 Point `onboard run` at a real ServiceNow scope, Confluence spaces and repositories (see `docs/AWAITING-INPUT.md`). Expect:
 - gaps the reference systems never showed;
 - recordings to make with the real model;
 - probably a plugin or two to write from `plugin new` scaffolds.
 
-That run, not the fixtures, decides what comes after.
+That run, not the fixtures, decides what comes after. Since 2026-11-20 the proving ground is that system; its status is above, and its work is v0.2 ([12-wp-v0.2.md](tech-spec/12-wp-v0.2.md)).
 
-### 1.5 Transaction tracing (accepted, [ADR-0021](adr/0021-transaction-tracing.md))
+### 1.5 Transaction tracing (*delivered* on the reference systems, [ADR-0021](adr/0021-transaction-tracing.md))
 
 Answer "where is business object X, and is that where it should be?" for one reviewed business flow on the real system. Triage answers "what is wrong with this system?"; this covers the stuck object on healthy systems, which raises no alert.
 - **Flows as data:** onboarding drafts each flow's stages, the component per stage and the lookup that finds one ID at each stage. A person reviews it before it is used, because specs go stale.
@@ -99,9 +103,9 @@ Progress:
 - ~~Candidate flows~~ (*done*, WP-T5): `supportagent onboard flows` ranks what tickets ask about by id and drafts an unreviewed flow per candidate, its stages in graph order. `supportagent flow verify FILE --sample ID…` finds the stages that can't see completed objects (correlation gaps).
 - ~~The trace page~~ (*done*, WP-T6): `/ui/trace` traces with a reviewed flow as the signed-in user, under a new `trace` permission (analyst, approver, admin).
 - ~~Reading records~~ (*done*): `records.query` runs a reviewed `SELECT` over a separate read-only connection (`tools.records`), with the id as a bound parameter. Flows use it for stages logs can't establish, and pack probes can use it to debug data anomalies (maintainer's decision, ADR-0021 §4).
-- Next: fitting flows on the real system (1.4). The backtest flow (logs only) verifies and traces. The order flow needs records.
+- Fitted on the proving ground: the backtest flow (logs only) and the order flow (records) both verify and trace.
 
-A flow is usable once its lab passes; the calibration floor doesn't apply. Fitting a flow waits on 1.4. The generic parts (the flow model, candidate flows, the PII layer, the lab) can be built on the reference systems first.
+A flow is usable once its lab passes; the calibration floor doesn't apply. The generic parts (the flow model, candidate flows, the PII layer, the lab) were built on the reference systems first.
 
 ## 2. Operating what was added: control, monitoring, observability (WP-A6)
 

@@ -31,3 +31,19 @@ def test_docs_action_kinds_canonical() -> None:
     assert not unknown, (
         f"action-kind-looking tokens in docs/spec not in ActionKind: {sorted(unknown)}"
     )
+
+
+def test_spec_names_every_accepted_adr() -> None:
+    # ADR README: the PR that accepts an ADR updates the spec in the same commit.
+    # From ADR-0015 on, ARCH §20 lists each accepted ADR and where it lands, so a
+    # decision can't be accepted without the normative spec pointing at it.
+    adr_dir = SPEC_DIR.parent / "adr"
+    spec = (SPEC_DIR / "ARCHITECTURE.md").read_text(encoding="utf-8")
+    amendments = spec.split("## 20. Amendments", 1)[-1]
+    missing = []
+    for adr in sorted(adr_dir.glob("[0-9][0-9][0-9][0-9]-*.md")):
+        number = int(adr.name[:4])
+        accepted = re.search(r"\*\*Status:\*\*\s*accepted", adr.read_text(encoding="utf-8"))
+        if number >= 15 and accepted and f"../adr/{adr.name}" not in amendments:
+            missing.append(adr.name)
+    assert not missing, f"accepted ADRs missing from ARCHITECTURE.md §20: {missing}"

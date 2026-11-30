@@ -5952,8 +5952,8 @@ def onboard_run(  # noqa: PLR0913 — the inputs and the seams
 #: A step whose work changed in this build: an upgrade re-runs it on unchanged sources
 #: (WP-222: the graph step writes component summaries; WP-221: detectors record what
 #: runs; a job joins its owner's catalog entry; a producer built under another name is
-#: read; a topic's detector names its producer).
-_STEP_VERSIONS: dict[str, str] = {"graph": "3", "catalog": "2", "detectors": "5"}
+#: read; a topic's detector names its producer; WP-216: the graph step writes the code map).
+_STEP_VERSIONS: dict[str, str] = {"graph": "4", "catalog": "2", "detectors": "5"}
 
 
 def _graph_detail(report: OnboardGraphReport) -> str:
