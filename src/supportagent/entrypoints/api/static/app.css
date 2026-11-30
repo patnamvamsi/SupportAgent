@@ -393,6 +393,14 @@ details.intro > summary { margin-bottom: .3rem; }
 .exhibits.code .changes li { padding: .1rem 0; overflow-wrap: anywhere; }
 .exhibits.code .changes li.after { color: var(--muted); }
 .linked { margin: .6rem 0 0; font-size: .88rem; }
+.exhibits.code .fix { grid-column: 2 / 4; margin: .3rem 0 0; }
+.fix summary { cursor: pointer; font-size: .84rem; }
+.fix .why { display: block; margin: .25rem 0; font-size: .84rem; }
+.diff { margin: .25rem 0 0; padding: .35rem 0; font: 12.5px/1.55 var(--mono); background: var(--sunk); border: 1px solid var(--line); border-radius: 6px; overflow-x: auto; }
+.diff span { display: block; padding: 0 .75rem; white-space: pre; }
+.diff .add { background: var(--ok-tint); }
+.diff .del { background: var(--warn-tint); }
+.diff .hunk { color: var(--muted); }
 .logline summary { cursor: pointer; font-size: .82rem; color: var(--muted); }
 .logline pre { margin: .25rem 0 0; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); }
 .claim { margin: .35rem 0; padding: .45rem .65rem; border-radius: 6px; background: var(--sunk); }

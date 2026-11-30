@@ -83,7 +83,7 @@
       </ul>
       {% endif %}
       {% if c.rca.code and c.rca.code.evidence %}
-      <h4 class="code-head">In the code <span class="muted">· what the component logged before the case opened</span></h4>
+      <h4 class="code-head">In the code <span class="muted">· what the component logged before the case opened{% if c.rca.code.ranked_by == "rerank" %}; the {{ c.rca.code.evidence | length }} most relevant of {{ c.rca.code.considered }}{% elif c.rca.code.considered and c.rca.code.considered > c.rca.code.evidence | length %}; the {{ c.rca.code.evidence | length }} most recent of {{ c.rca.code.considered }}{% endif %}</span></h4>
       <ul class="exhibits code">{% for e in c.rca.code.evidence %}
         <li class="{{ 'held' if e.located else 'not-held' }}">
           <span class="tag">{{ ex[e.id] }}</span>
@@ -97,6 +97,10 @@
           {% if e.changes %}<ul class="changes" aria-label="Recent changes to these lines">{% for ch in e.changes %}
             <li{% if ch.after_case %} class="after"{% endif %}><code>{{ ch.commit[:12] }}</code> <span class="muted">{{ ch.date }}</span> {{ ch.subject or "(no subject)" }} <span class="muted">· line{{ "s" if ch.lines | length > 1 }} {{ ch.lines | join(", ") }}{% if ch.after_case %} · after the case opened{% endif %}</span></li>{% endfor %}
           </ul>{% elif e.history %}<span class="why muted">Recent changes: {{ e.history }}.</span>{% endif %}
+          {% if e.fix %}<details class="fix"><summary>Suggested fix <span class="muted">· written by the model, not checked, never applied</span></summary>
+            <p class="why">{{ e.fix.why }}</p>
+            <pre class="diff" aria-label="Suggested change to {{ e.located[0].file }}">{% for d in e.fix.diff.split("\n") %}<span class="{{ 'add' if d.startswith('+') and not d.startswith('+++') else ('del' if d.startswith('-') and not d.startswith('---') else ('hunk' if d.startswith('@@') else '')) }}">{{ d }}</span>{% endfor %}</pre>
+          </details>{% elif e.fix_note %}<span class="why muted">Suggested fix: {{ e.fix_note }}.</span>{% endif %}
           {% if e.log %}<details class="logline"><summary>The log line</summary><pre>{{ e.log }}</pre></details>{% endif %}
         </li>{% endfor %}
       </ul>

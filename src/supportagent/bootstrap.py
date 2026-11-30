@@ -436,7 +436,7 @@ from supportagent.ports.diagnostics import AutomationActorStore, DiscoveryProbe,
 from supportagent.ports.events import EventSink
 from supportagent.ports.identity import IdentityProvider
 from supportagent.ports.idgen import IdGenerator
-from supportagent.ports.llm import LLMProvider, ProviderRequest, ProviderResponse
+from supportagent.ports.llm import LLMProvider, ProviderRequest, ProviderResponse, StructuredLLM
 from supportagent.ports.pii import PiiAnalyzer
 from supportagent.ports.signals import SignalHistoryReader, SignalQuery
 from supportagent.ports.tickets import RecordType, TicketSink, TicketSource
@@ -1285,10 +1285,11 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
         credentials=bound_credentials(config, master_key),
     )
     rca = config.rca
+    llm = _build_llm(config, buffer, ids, clock, llm_provider)
     service = RcaService(
         knowledge=build_rca_knowledge(config, tools.names),
         tools=tools,
-        llm=_build_llm(config, buffer, ids, clock, llm_provider),
+        llm=llm,
         events=buffer,
         ids=ids,
         clock=clock,
@@ -1299,7 +1300,7 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
         docs=build_knowledge_index(config, transport=transport),
         doc_policy=doc_policy(config),
         readiness=_readiness_policy(config, uow, clock),
-        code=_code_trail(config, tools),
+        code=_code_trail(config, tools, llm),
         deep_budget=DeepBudget(max_errors=rca.code.max_errors, max_tokens=rca.code.max_tokens),
     )
     rows = [*config.routing, *([config.default] if config.default else [])]
@@ -2835,7 +2836,9 @@ def doc_policy(config: AppConfig) -> DocPolicy:
     return DocPolicy(top_k=k.top_k, max_chars=k.max_guidance_chars, max_suggested=k.max_suggested)
 
 
-def _code_trail(config: AppConfig, tools: ToolRegistry) -> CodeTrail | None:
+def _code_trail(
+    config: AppConfig, tools: ToolRegistry, llm: StructuredLLM | None = None
+) -> CodeTrail | None:
     """WP-216: code-aware RCA over onboarding's workspace, when enabled."""
     code = config.rca.code
     if not code.enabled:
@@ -2854,9 +2857,13 @@ def _code_trail(config: AppConfig, tools: ToolRegistry) -> CodeTrail | None:
             history_days=code.history_days,
             history_max_commits=code.history_max_commits,
             max_changes=code.max_changes,
+            max_candidates=code.max_candidates,
+            suggest_fix=code.suggest_fix,
+            fix_max_lines=code.fix_max_lines,
         ),
         redact=lambda text: redactor.redact(text).text,
         history=GitHistory(lambda: read_checkouts(workspace)) if code.history else None,
+        llm=llm,
     )
 
 
