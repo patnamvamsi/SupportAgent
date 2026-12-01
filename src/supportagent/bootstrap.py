@@ -1423,8 +1423,9 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
         ids=ids,
         clock=clock,
         tenant_id=config.tenant.id,
-        # WP-O6c: in shadow, a class that isn't ready is proven on its live incidents
-        prove_live=config.mode == "shadow",
+        # WP-O6c: a class that isn't ready is proven on its live incidents. In
+        # assisted, such a held case proposes only recovery steps (ADR-0027).
+        prove_live=True,
     )
 
 
@@ -2046,25 +2047,24 @@ def build_worker(  # noqa: PLR0913 — config plus the test seams
             config, engine=engine, key=key, clock=clock, ids=ids, lease=lease, owner=owner
         )
     )
-    lite = any(row.rca == "lite" for row in [*config.routing, *filter(None, [config.default])])
-    # ADR-0020: in shadow, RCA also proves held-back classes live, lite routes or not
-    if lite or config.mode == "shadow":
-        rca_job = build_rca_job(
-            config,
-            engine=engine,
-            master_key=key,
-            clock=clock,
-            ids=ids,
-            transport=transport,
-            llm_provider=llm_provider,
+    # ADR-0020: RCA also proves held-back classes live, lite routes or not; in
+    # assisted, a held case proposes only its recovery steps (ADR-0027).
+    rca_job = build_rca_job(
+        config,
+        engine=engine,
+        master_key=key,
+        clock=clock,
+        ids=ids,
+        transport=transport,
+        llm_provider=llm_provider,
+    )
+    jobs.append(
+        ScheduledJob(
+            name=RCA_RUN_LEASE,
+            interval_s=float(RCA_RUN_INTERVAL_S),
+            run=lambda: rca_run(run=rca_job.run_once, lease=lease, owner=owner),
         )
-        jobs.append(
-            ScheduledJob(
-                name=RCA_RUN_LEASE,
-                interval_s=float(RCA_RUN_INTERVAL_S),
-                run=lambda: rca_run(run=rca_job.run_once, lease=lease, owner=owner),
-            )
-        )
+    )
     autopilot = AutopilotJob(
         # The claim is made under the lease, which a live run renews: a run still
         # marked in flight once the lease lapsed belongs to a worker that died.

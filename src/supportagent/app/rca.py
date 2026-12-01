@@ -120,6 +120,9 @@ class RcaCase:
     summary: str = ""
     #: ADR-0014: the source record, for the SOP proposals' target.
     external_id: str | None = None
+    #: Triage held it for a person (an unproven label): RCA runs, and only recovery
+    #: runbook steps are proposed from it, each approved by that person (ADR-0027).
+    held: bool = False
 
     def as_cel(self) -> dict[str, object]:
         return {
@@ -887,11 +890,13 @@ class _Runbooks(Protocol):
 class RcaJob:
     """``rca.run``: RCA-lite for open, ``rca: lite``-routed cases; group leads only.
 
-    ``prove_live`` (WP-O6c, shadow mode only): also a case safe-defaulted with a
-    label it couldn't route on yet (:data:`PROVE_LIVE_REASONS`). Its artifact is
-    how a class whose evidence can't be replayed gets proven: readiness reads
-    it once the ticket resolves (``app.live_proof``). Nothing is proposed from
-    it; shadow has no gate.
+    ``prove_live`` (WP-O6c): also a case safe-defaulted with a label it couldn't
+    route on yet (:data:`PROVE_LIVE_REASONS`). Its artifact is how a class whose
+    evidence can't be replayed gets proven: readiness reads it once the case
+    resolves (``app.live_proof``). In assisted mode (ADR-0027, the maintainer's
+    decision of 2026-12-01) such a *held* case proposes only its recovery
+    runbook's steps, each one approved by a person after its dry run: no note
+    step, no page note, and no auto grant applies to it.
     """
 
     def __init__(  # noqa: PLR0913 — the ports plus the routing view
@@ -912,8 +917,6 @@ class RcaJob:
         prove_live: bool = False,
         runbooks: _Runbooks | None = None,
     ) -> None:
-        if prove_live and gate is not None:
-            raise ValueError("prove_live is shadow mode's: a gate would propose from it")  # noqa: TRY003
         self._uow = uow
         self._gate = gate
         self._prove = prove_live
@@ -945,12 +948,12 @@ class RcaJob:
                 unready = self._prove and decision.get("reason") in PROVE_LIVE_REASONS
                 if not (lite or unready):
                     continue
-                out.append(self._case(row))
+                out.append(self._case(row, held=not lite))
                 if len(out) >= self._max:
                     break
         return out
 
-    def _case(self, row: sa.RowMapping) -> RcaCase:
+    def _case(self, row: sa.RowMapping, *, held: bool = False) -> RcaCase:
         return RcaCase(
             id=str(row["id"]),
             tenant_id=self._tenant,
@@ -962,6 +965,7 @@ class RcaJob:
             opened_ts=int(row["opened_ts"]),
             summary=str(row["summary"] or "")[:_SUMMARY_CHARS],
             external_id=row["external_id"],
+            held=held,
         )
 
     def check_now(self, case_id: str, hypothesis: str) -> bool | None:
@@ -1006,12 +1010,16 @@ class RcaJob:
                     "ts": int(self._clock.now().astimezone(UTC).timestamp()),
                 },
             )
-            pending, auto = self._propose_sop_steps(case, artifact, artifact_id)
+            # A held case: a person owns it, so only recovery steps they approve.
+            pending, auto = (
+                (0, 0) if case.held else self._propose_sop_steps(case, artifact, artifact_id)
+            )
             if self._gate is not None and self._runbooks is not None and artifact.sop_steps:
                 pending += self._runbooks.start(
                     case.id, case.trace_id, artifact.sop_steps, artifact_id
                 )
-            self._enrich_page(case, artifact, pending, auto)
+            if not case.held:
+                self._enrich_page(case, artifact, pending, auto)
             self._uow.commit()
         return artifact_id
 
