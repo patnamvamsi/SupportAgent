@@ -1,6 +1,6 @@
 # Litestream continuous replication of the SQLite system of record (ARCH §8.1).
-# v0.1: an ops item, used with `docker compose --profile litestream up`; the
-# named, CI-tested point-in-time restore is v0.2. Restore runbook:
+# Used with `docker compose --profile litestream up`; the point-in-time restore
+# is CI-tested (WP-208, tests/integration/test_pitr.py). Restore runbook:
 # docs/ops/restore.md. Credentials come from the environment, never this file.
 dbs:
   - path: /data/sa.db

@@ -85,6 +85,8 @@ def ids() -> SequentialIdGenerator:
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
+    # WP-208: CI installs Litestream, so the PITR tests fail rather than skip there.
+    parser.addoption("--require-litestream", action="store_true", default=False)
     parser.addoption(
         "--db",
         default="sqlite",

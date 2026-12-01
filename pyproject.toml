@@ -94,6 +94,7 @@ markers = [
     "e2e: supportagent run in Docker + FakeServiceNow + FakeOIDC (04 §1)",
     "faults: SUPPORTAGENT_FAULT_INJECT scenarios (INV-05)",
     "soak: 1,000-alert storm (ARCH §19)",
+    "pitr: Litestream point-in-time restore of the SQLite store (WP-208, ARCH §8.1)",
     "eval_smoke: 25-50 case wiring + invariants suite (04 §1)",
     "eval_quality: 150-250 case holdout, real LLM (v0.1)",
 ]

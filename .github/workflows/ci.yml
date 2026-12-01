@@ -180,6 +180,18 @@ jobs:
           fi
           uv run pytest -m integration --db=${{ matrix.db }} \
             --allow-unix-socket --allow-hosts=127.0.0.1,localhost
+      # WP-208 (ARCH §8.1): the point-in-time restore, with a pinned, checksummed
+      # Litestream. SQLite only: Postgres has its own PITR (ops runbook).
+      - name: litestream v0.3.13
+        if: matrix.db == 'sqlite'
+        run: |
+          curl -fsSL -o /tmp/litestream.tar.gz \
+            https://github.com/benbjohnson/litestream/releases/download/v0.3.13/litestream-v0.3.13-linux-amd64.tar.gz
+          echo "eb75a3de5cab03875cdae9f5f539e6aedadd66607003d9b1e7a9077948818ba0  /tmp/litestream.tar.gz" | sha256sum -c -
+          sudo tar -xzf /tmp/litestream.tar.gz -C /usr/local/bin litestream
+      - name: pitr (WP-208)
+        if: matrix.db == 'sqlite'
+        run: uv run pytest -m pitr --require-litestream
       # ARCH §19 storm soak (WP-114): 1,000 alerts, 0 duplicate cases, bounded
       # LLM calls, 0 double-sends. It runs in seconds, so every PR runs it as
       # well as the nightly (04 §6: it blocks release).
