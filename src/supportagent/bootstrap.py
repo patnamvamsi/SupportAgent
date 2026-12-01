@@ -1396,10 +1396,19 @@ def build_runbook_job(  # noqa: PLR0913 — config plus the worker's ports and s
     transport: httpx.BaseTransport | None = None,
     control: ContainerControl | None = None,
 ) -> RunbookSteps:
-    """``runbook.advance`` (ADR-0027): verify each executed step, then propose the next."""
-    rca = build_rca_job(
-        config, engine=engine, master_key=master_key, clock=clock, ids=ids, transport=transport
-    )
+    """``runbook.advance`` (ADR-0027): verify each executed step, then propose the next.
+
+    A ``check:`` verification runs a pack probe through an RCA job, built on first
+    use: a runbook with no such step never needs the model or the tools.
+    """
+
+    @functools.cache
+    def rca() -> RcaJob:
+        return build_rca_job(
+            config, engine=engine, master_key=master_key, clock=clock, ids=ids,
+            transport=transport,
+        )  # fmt: skip
+
     uow = SqlUnitOfWork(engine)
     events = _event_sink(uow, master_key, clock)
     catalog = _catalog_view(config, engine, clock)
@@ -1418,7 +1427,7 @@ def build_runbook_job(  # noqa: PLR0913 — config plus the worker's ports and s
         ids=ids,
         events=events,
         tenant_id=config.tenant.id,
-        probe=rca.check_now,
+        probe=lambda case_id, hypothesis: rca().check_now(case_id, hypothesis),
     )
 
 
