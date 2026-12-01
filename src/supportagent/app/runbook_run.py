@@ -183,11 +183,13 @@ class RunbookSteps:
         """The step's proposal with its dry run, read now (``ExternalServiceError``: couldn't)."""
         step = match.step
         if step.kind is ActionKind.RECORD_UPDATE and step.record is not None:
-            assert self._records is not None  # noqa: S101 — _blocked checked it
+            if self._records is None:
+                raise ExternalServiceError("no record control is wired")  # noqa: TRY003
             return record_step_spec(match, before=self._records.read(step.record))
         entry = self._catalog.service(step.target or "")
         container = entry.container if entry is not None and entry.container else ""
-        assert self._control is not None  # noqa: S101 — _blocked checked it
+        if self._control is None:
+            raise ExternalServiceError("no container control is wired")  # noqa: TRY003
         return recovery_step_spec(match, container=container, state=self._control.state(container))
 
     def _blocked(self, match: SopMatch) -> str | None:  # noqa: PLR0911 — each reason

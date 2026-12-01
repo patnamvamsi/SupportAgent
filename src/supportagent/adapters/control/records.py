@@ -63,8 +63,10 @@ _SCHEMA = (
 )
 
 
-def _quoted(name: str) -> str:
-    return ".".join(f'"{part}"' for part in name.split("."))
+def _ident(name: str) -> Any:  # noqa: ANN401 — psycopg's sql.Composable
+    from psycopg import sql  # noqa: PLC0415
+
+    return sql.Identifier(*name.split("."))
 
 
 def _connect(dsn: str, timeout_s: float, *, read_only: bool) -> Any:  # noqa: ANN401 — psycopg's
@@ -98,10 +100,10 @@ class PsycopgRecordControl:
 
     def read(self, change: RecordChange) -> str | None:
         import psycopg  # noqa: PLC0415
+        from psycopg import sql as q  # noqa: PLC0415
 
-        sql = (
-            f"SELECT {_quoted(change.column)}::text FROM {_quoted(change.table)} "  # noqa: S608 — checked plain names, quoted
-            f"WHERE {_quoted(change.key)}::text = %s"
+        sql = q.SQL("SELECT {c}::text FROM {t} WHERE {k}::text = %s").format(
+            c=_ident(change.column), t=_ident(change.table), k=_ident(change.key)
         )
         try:
             with _connect(self._dsn(change), self._timeout_s, read_only=True) as conn:
@@ -119,13 +121,12 @@ class PsycopgRecordControl:
 
     def update(self, change: RecordChange, before: str) -> int:
         import psycopg  # noqa: PLC0415
+        from psycopg import sql as q  # noqa: PLC0415
         from psycopg.types.string import StrDumperUnknown  # noqa: PLC0415
 
-        column = _quoted(change.column)
-        sql = (
-            f"UPDATE {_quoted(change.table)} SET {column} = %s "  # noqa: S608 — checked plain names, quoted
-            f"WHERE {_quoted(change.key)}::text = %s AND {column}::text IS NOT DISTINCT FROM %s"
-        )
+        sql = q.SQL(
+            "UPDATE {t} SET {c} = %s WHERE {k}::text = %s AND {c}::text IS NOT DISTINCT FROM %s"
+        ).format(c=_ident(change.column), t=_ident(change.table), k=_ident(change.key))
         try:
             with _connect(self._dsn(change), self._timeout_s, read_only=False) as conn:
                 # The value goes as an untyped literal: Postgres casts it to the column's type.
