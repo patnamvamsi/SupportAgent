@@ -872,7 +872,7 @@ automation_actors(tenant_id, sys_user, kind, confirmed_by→users)              
 
 **INV-02 enforcement:** the partial unique index `ux_cases_unresolved` (DDL in §4.1) together with the §4.1 upsert is what makes dedup a *database property* rather than an advisory check. `test_dedup_single_case`, `test_dedup_concurrent_no_second_case`, `test_dedup_human_owned_no_second_case` and `test_human_tickets_never_collapse` (CI, both engines) prove it.
 
-**Migrations:** Alembic from day one (no hand-edited schema). Triggers ship as migrations in **two dialects** (SQLite and PL/pgSQL), and the invariant suite runs against both (§2). **Backups:** the SQLite file is the system of record. **Litestream** continuous WAL replication is an ops item from v0.1; the named, CI-tested PITR capability is v0.2 (§8.1). **Scheduling:** comms cadence, expiry sweeps and sync polls use a **DB-backed lease** (not a bare in-memory APScheduler timer), so multiple replicas don't thunder-herd.
+**Migrations:** Alembic from day one (no hand-edited schema). Triggers ship as migrations in **two dialects** (SQLite and PL/pgSQL), and the invariant suite runs against both (§2). **Backups:** the SQLite file is the system of record. **Litestream** continuous WAL replication is an ops item from v0.1; since v0.2 a point-in-time restore before an injected corruption is tested in CI (WP-208, §8.1). **Scheduling:** comms cadence, expiry sweeps and sync polls use a **DB-backed lease** (not a bare in-memory APScheduler timer), so multiple replicas don't thunder-herd.
 
 **Retention & crypto-shredding:**
 - **Retention** is per-tenant config (`retention.events_days`, `retention.comms_days`, `retention.alerts_days`). A DB-lease expiry sweep deletes rows past their window. Audit rows (`approvals`, `policy_grants`, `gate` events, `versions`) keep a longer floor.
@@ -892,7 +892,7 @@ automation_actors(tenant_id, sys_user, kind, confirmed_by→users)              
 | LLM | thin client: OpenAI / Anthropic / Ollama · structured output via JSON schema |
 | Tools | MCP (streamable-HTTP client, ADR-0012) + first-party in-process tools |
 | Runbook checks | **CEL** (`cel-python`) — runbook `check:` expressions compiled in CI against tool result schemas (§5); *not* Python eval |
-| Durability | **Litestream** (continuous WAL → local/S3) for the SQLite system of record: ops item v0.1, CI-tested PITR v0.2 (§8.1, §15) |
+| Durability | **Litestream** (continuous WAL → local/S3) for the SQLite system of record: ops item v0.1, PITR tested in CI from v0.2 (WP-208; §8.1, §15) |
 | Scheduling | **DB-backed lease** (comms cadence, expiry sweeps, sync polls) |
 | Tracing | own append-only store + optional OTLP export |
 | Secrets | **Vault / env-injected; MCP `command:` servers privilege-restricted** |

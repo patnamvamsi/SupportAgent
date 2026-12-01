@@ -1,6 +1,6 @@
 # Restore runbook (SQLite + Litestream)
 
-SupportAgent's SQLite file (`/data/sa.db`) is the system of record. Litestream (`docker/litestream.yml`) streams its WAL to object storage. This runbook brings it back. The named, CI-tested point-in-time restore is v0.2 (ARCH §8.1); until then, rehearse this on staging each release.
+SupportAgent's SQLite file (`/data/sa.db`) is the system of record. Litestream (`docker/litestream.yml`) streams its WAL to object storage. This runbook brings it back. CI tests the point-in-time restore on every PR (WP-208, `tests/integration/test_pitr.py`): a database replicated with Litestream v0.3.13, a corruption injected, and a restore to a moment before it. The commands below are checked against that Litestream's own flags. Still rehearse it on staging each release, against your real replica.
 
 ## Before you start
 
