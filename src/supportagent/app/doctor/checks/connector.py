@@ -20,7 +20,9 @@ class ConnectorCheck:
         if not limits.reasons:
             return CheckResult(self.name, "pass", f"{manifest.name}: every capability", data)
         detail = f"{manifest.name}: " + "; ".join(limits.reasons)
-        if ctx.config.mode != "shadow" and not limits.autonomous:
+        # ADR-0027: alerts only (no connector), nothing is written to a ticket.
+        alerts_only = not manifest.capabilities and manifest.name == "none"
+        if ctx.config.mode != "shadow" and not limits.autonomous and not alerts_only:
             return CheckResult(self.name, "fail", f"{detail} (mode: {ctx.config.mode})", data)
         return CheckResult(self.name, "warn", detail, data)
 

@@ -321,6 +321,7 @@ from supportagent.domain.model.calibration import (
 )
 from supportagent.domain.model.case import Case
 from supportagent.domain.model.catalog import Catalog, CatalogView, ServiceEntry, merge_catalog
+from supportagent.domain.model.external import ExternalRef
 from supportagent.domain.model.flow import Flow
 from supportagent.domain.model.knowledge import DocFrontMatter
 from supportagent.domain.model.plugin import Discovery, cause_hypothesis
@@ -458,7 +459,7 @@ from supportagent.ports.idgen import IdGenerator
 from supportagent.ports.llm import LLMProvider, ProviderRequest, ProviderResponse, StructuredLLM
 from supportagent.ports.pii import PiiAnalyzer
 from supportagent.ports.signals import SignalHistoryReader, SignalQuery
-from supportagent.ports.tickets import RecordType, TicketSink, TicketSource
+from supportagent.ports.tickets import NoteVisibility, RecordType, TicketSink, TicketSource
 from supportagent.ports.tools import Tool, ToolResult
 
 # ``src/supportagent/bootstrap.py`` → repo root (the checkout the user runs).
@@ -720,7 +721,10 @@ def build_ticket_sink(
 
     breaker → retry → faults → ``ServiceNowSink`` (11-wp WP-106). The retry
     never repeats an ambiguous journal append (``RetryingTicketSink``).
+    Alerts only (no connector): :class:`NoTicketSink`.
     """
+    if config.servicenow is None:
+        return NoTicketSink()
     sink: TicketSink = ServiceNowSink(
         http=_servicenow_http(config, clock=clock, transport=transport, max_tries=1)
     )
@@ -744,8 +748,11 @@ def outbox_claim_budget_s(config: AppConfig, *, clock: Clock) -> float:
     One claim reconciles (``find_marker``) and then sends (``append_journal``
     or ``update_fields``), each through ``RetryingTicketSink`` over a
     single-attempt HTTP client. Every try timing out and every wait maxed out
-    gives the bound.
+    gives the bound. Alerts only, a claim is one system step: its reconciling
+    read and its call, each within the control timeout.
     """
+    if config.servicenow is None:
+        return 2 * config.control.timeout_s
     http = _servicenow_http(config, clock=clock, max_tries=1).worst_case_s
     retry = RetryingTicketSink(ServiceNowSink(http=_servicenow_http(config, clock=clock)))
     reconcile = retry.worst_case_s(http)
@@ -1068,8 +1075,34 @@ def _event_sink(uow: SqlUnitOfWork, master_key: bytes | None, clock: Clock) -> S
     return SqlEventSink(uow=uow, cipher=Aead(master_key=key, keys=SqlKeyStore(uow), clock=clock))
 
 
-#: ADR-0022: a shadow deployment with no ticket connector (webhook alerts only).
+#: ADR-0022: a deployment with no ticket connector (webhook alerts only).
 NO_TICKET_CONNECTOR = ConnectorManifest(name="none", capabilities=frozenset())
+
+
+class NoTicketSink:
+    """``TicketSink`` with no ticket system: every write fails, never silently succeeds.
+
+    An alert case has no ticket, so the executor refuses a ticket kind before it
+    gets here ("no external target"); this is the backstop.
+    """
+
+    def _refuse(self) -> ExternalServiceError:
+        return ExternalServiceError("no ticket connector is configured (alerts only)")
+
+    def append_journal(
+        self, record_type: RecordType, external_id: str, visibility: NoteVisibility, text: str
+    ) -> ExternalRef:
+        raise self._refuse()
+
+    def update_fields(
+        self, record_type: RecordType, external_id: str, fields: Mapping[str, str]
+    ) -> ExternalRef:
+        raise self._refuse()
+
+    def find_marker(
+        self, record_type: RecordType, external_id: str, marker: str
+    ) -> ExternalRef | None:
+        raise self._refuse()
 
 
 def connector_manifest(config: AppConfig) -> ConnectorManifest:
@@ -1102,7 +1135,8 @@ def require_connector_supports_mode(config: AppConfig, manifest: ConnectorManife
     if config.mode == "shadow":
         return
     limits = limits_for(manifest)
-    if not limits.autonomous:
+    # ADR-0027: alerts only, nothing is written to a ticket; approved runbook steps act.
+    if not limits.autonomous and manifest is not NO_TICKET_CONNECTOR:
         raise ConfigError(  # noqa: TRY003
             f"mode '{config.mode}' needs a connector with history and marker_read; "
             f"{manifest.name}: {'; '.join(limits.reasons)}"
@@ -1678,7 +1712,9 @@ def _assisted_jobs(  # noqa: PLR0913 — the worker's shared ports
     owner: str,
     transport: httpx.BaseTransport | None,
 ) -> list[ScheduledJob]:
-    """ADR-0008 / BL-034: ``outbox.execute`` and ``comms.cadence``, assisted mode only.
+    """ADR-0008 / BL-034: ``runbook.advance``, ``outbox.execute`` and ``comms.cadence``.
+
+    Assisted mode only; alerts only (no ticket connector), there is no cadence.
 
     The ``outbox.execute`` job lease matches the claim lease (BL-002): claims
     are CAS-safe anyway, so the job lease only keeps two replicas from
@@ -1687,19 +1723,11 @@ def _assisted_jobs(  # noqa: PLR0913 — the worker's shared ports
     executor = build_outbox_executor(
         config, engine=engine, clock=clock, ids=ids, master_key=key, transport=transport
     )
-    cadence = build_cadence_job(
-        config,
-        engine=engine,
-        source=_build_servicenow_source(config, clock=clock, transport=transport),
-        clock=clock,
-        ids=ids,
-        master_key=key,
-    )
     job_lease_s = outbox_claim_lease_s(config, clock=clock)
     runbooks = build_runbook_job(
         config, engine=engine, master_key=key, clock=clock, ids=ids, transport=transport
     )
-    return [
+    jobs = [
         ScheduledJob(
             name=RUNBOOK_ADVANCE_LEASE,
             interval_s=float(RUNBOOK_ADVANCE_INTERVAL_S),
@@ -1712,14 +1740,27 @@ def _assisted_jobs(  # noqa: PLR0913 — the worker's shared ports
                 executor=executor, lease=lease, clock=clock, owner=owner, lease_ttl_s=job_lease_s
             ),
         ),
+    ]
+    if config.servicenow is None:
+        return jobs  # alerts only: no customer comms to keep a cadence for
+    cadence = build_cadence_job(
+        config,
+        engine=engine,
+        source=_build_servicenow_source(config, clock=clock, transport=transport),
+        clock=clock,
+        ids=ids,
+        master_key=key,
+    )
+    jobs.append(
         ScheduledJob(
             name=COMMS_CADENCE_LEASE,
             interval_s=float(COMMS_CADENCE_INTERVAL_S),
             run=lambda: comms_cadence(
                 run=lambda: len(cadence.run(clock.now())), lease=lease, owner=owner
             ),
-        ),
-    ]
+        )
+    )
+    return jobs
 
 
 def _housekeeping_jobs(  # noqa: PLR0913 — the worker's shared ports
@@ -1881,8 +1922,10 @@ def build_worker(  # noqa: PLR0913 — config plus the test seams
     key = master_key if master_key is not None else load_master_key_default()
     runner_uow = SqlUnitOfWork(engine)
     runner: ShadowRunner | TriageRunner
-    if config.mode == "assisted":
-        # ADR-0008: the real triage, so proposals go through the gate.
+    if config.mode == "assisted" and config.servicenow is not None:
+        # ADR-0008: the real triage, so proposals go through the gate. Alerts
+        # only, triage records as in shadow: there is no ticket to act on, and
+        # only RCA's runbook steps are proposed (ADR-0027).
         runner = TriageRunner(
             _build_live_triage(
                 config,
