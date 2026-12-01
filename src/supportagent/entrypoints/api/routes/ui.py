@@ -10,6 +10,7 @@ text always renders as text. Signed-out GETs redirect to ``/ui/login``.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -26,6 +27,7 @@ from supportagent.app.graph_review import LAYER_LABELS, GraphReview
 from supportagent.app.onboarding_control import OnboardingControl
 from supportagent.app.queries import auto_timeline
 from supportagent.app.request_review import RequestReview
+from supportagent.app.runbook_versions import parse_doc
 from supportagent.app.setup import SessionUser
 from supportagent.app.stats import FLAP_S, parse_window
 from supportagent.app.stats import Mode as StatsMode
@@ -615,6 +617,59 @@ def grants_page(request: Request, ctx: ApiContext = Depends(context)) -> Respons
         return _render(request, ctx, "grants.html", user, grants=ctx.queries().grants())
 
     return _page(request, ctx, Permission.ADMINISTER, build)
+
+
+@router.get("/ui/runbooks")
+def runbooks_page(request: Request, ctx: ApiContext = Depends(context)) -> Response:  # noqa: B008
+    """ADR-0027 §2: distilled runbooks, their holdout checks, deploy and rollback."""
+
+    def build(user: SessionUser) -> Response:
+        rows = []
+        if ctx.runbook_versions is not None:
+            for v in ctx.runbook_versions().versions():
+                try:
+                    matter = parse_doc(v.content)
+                    steps = matter.sop.steps if matter.sop is not None else []
+                except DomainValidationError:
+                    steps = []
+                rows.append({**asdict(v), "problems": v.problems, "steps": steps})
+        return _render(request, ctx, "runbooks.html", user, versions=rows)
+
+    return _page(request, ctx, Permission.ADMINISTER, build)
+
+
+@router.post("/ui/runbooks/{version_id}/deploy")
+async def runbook_deploy(
+    version_id: str,
+    request: Request,
+    ctx: ApiContext = Depends(context),  # noqa: B008
+) -> Response:
+    def act(user: SessionUser, _: Mapping[str, str]) -> Response:
+        if ctx.runbook_versions is None:
+            raise NotFound("runbooks aren't distilled here")  # noqa: TRY003
+        ctx.runbook_versions().deploy(version_id, user.id)
+        return RedirectResponse("/ui/runbooks", status_code=303)
+
+    return await _post(request, ctx, Permission.ADMINISTER, act)
+
+
+@router.post("/ui/runbooks/{version_id}/rollback")
+async def runbook_rollback(
+    version_id: str,
+    request: Request,
+    ctx: ApiContext = Depends(context),  # noqa: B008
+) -> Response:
+    def act(user: SessionUser, _: Mapping[str, str]) -> Response:
+        if ctx.runbook_versions is None:
+            raise NotFound("runbooks aren't distilled here")  # noqa: TRY003
+        versions = ctx.runbook_versions()
+        found = next((v for v in versions.versions() if v.id == version_id), None)
+        if found is None or not found.active:
+            raise DomainValidationError("only the live version is rolled back")  # noqa: TRY003
+        versions.rollback(found.artifact)
+        return RedirectResponse("/ui/runbooks", status_code=303)
+
+    return await _post(request, ctx, Permission.ADMINISTER, act)
 
 
 @router.get("/ui/stats")

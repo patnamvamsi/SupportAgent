@@ -208,7 +208,8 @@ Alembic revisions live in `migrations/versions/`, named `NNNN_<slug>.py`, with l
 | 0010 | feedback | WP-109 | v0.1 | `feedback` (planned as 0102; v0.1 migrations continue the sequence) |
 | 0103 | rca | WP-110 | v0.1 | `rca_artifacts` |
 | 0015 | grant_conditions | BL-054 | modular | `policy_grants.conditions_json` (ADR-0014 part 2; a plain ADD/DROP COLUMN on both engines, no rebuild under the INV-01 trigger) |
-| 0201 | lineage | WP-205 | v0.2 | `versions` |
+| 0027 | runbook_steps | WP-217 | v0.2 | `runbook_steps` (a recovery runbook's steps as they run, ADR-0027) |
+| 0028 | versions | WP-217 (was WP-205's 0201) | v0.2 | `versions`, plus `content` and `deployed_ts`; a CHECK keeps a version inactive unless a person approved it and its holdout check passed |
 | 0202 | two_person | WP-206 | v0.2 | `approvals` multi-approver support + trigger update |
 
 Rules:

@@ -568,6 +568,28 @@ runbook_steps = sa.Table(
     ),
 )
 
+# 0028 (WP-217, ARCH §10): versions of distilled artifacts; one active per artifact.
+versions = sa.Table(
+    "versions",
+    metadata,
+    sa.Column("id", sa.Text, primary_key=True),
+    sa.Column("tenant_id", sa.Text, nullable=False),
+    sa.Column("artifact", sa.Text, nullable=False),
+    sa.Column("sha", sa.Text, nullable=False),
+    sa.Column("content", sa.Text, nullable=False),
+    sa.Column("eval_report", sa.Text, nullable=False),
+    sa.Column("holdout_disjoint_check", sa.Integer, nullable=False),
+    sa.Column("approved_by", sa.Text, sa.ForeignKey("users.id"), nullable=True),
+    sa.Column("active", sa.Integer, nullable=False, server_default=sa.text("0")),
+    sa.Column("ts", sa.BigInteger, nullable=False),
+    sa.Column("deployed_ts", sa.BigInteger, nullable=True),
+    sa.UniqueConstraint("tenant_id", "artifact", "sha", name="uq_versions_artifact_sha"),
+    sa.CheckConstraint(
+        "active = 0 OR (approved_by IS NOT NULL AND holdout_disjoint_check = 1)",
+        name="ck_versions_active_approved",
+    ),
+)
+
 # 0010 (WP-109): the three feedback moments (ARCH §8.3).
 feedback = sa.Table(
     "feedback",
