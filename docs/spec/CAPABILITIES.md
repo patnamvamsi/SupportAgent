@@ -215,7 +215,7 @@ tools:
 
 ### 4.5 Service requests (C7) — both modes
 
-**Intent routing** (L1): `incident | service_request | question`. Questions get a KB-grounded answer (T0), no case. Everything else opens a case.
+**Intent routing** (L1): `incident`, service request or `question`. Questions get a KB-grounded answer (T0), no case. Everything else opens a case.
 
 - **Mode A — catalog mapping:** customer config maps their ServiceNow catalog items to fulfillment playbooks: `{catalog_item → params, handler (MCP tool | webhook), gate_tier, sla}`.
 - **Mode B — generic templates:** agent-defined request types the customer instantiates: `{name: "password_reset", params_schema: {user}, handler, sla}`.

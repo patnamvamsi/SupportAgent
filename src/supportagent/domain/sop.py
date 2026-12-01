@@ -16,6 +16,12 @@ executed, and its body text never becomes a payload:
   only when that grant's conditions hold (ADR-0014 part 2, ``domain.auto``).
 - Provenance (doc, version, content hash, step) is recorded on the proposal
   and in the RCA artifact.
+
+ADR-0027 adds **recovery steps**: ``service_restart``, ``service_stop`` and
+``service_start`` on a named catalog service (``target``). They run one at a
+time: the next is proposed only after the one before ran and was verified
+(``domain.runbook_run``). A step may name an extra ``verify``: the case's alert
+resolving, or a pack check (``check:<hypothesis>``) no longer holding.
 """
 
 from __future__ import annotations
@@ -31,6 +37,13 @@ from supportagent.domain.kinds import ActionKind
 #: contract, each with a revert declared in ``domain.auto.REVERTS``. Field
 #: updates, reruns and customer-facing kinds would need a revert of their own.
 SOP_KINDS: frozenset[ActionKind] = frozenset({ActionKind.WORK_NOTE, ActionKind.ENRICH_PAGE})
+#: ADR-0027: recovery kinds a runbook step may propose, each on a catalog service.
+RECOVERY_SOP_KINDS: frozenset[ActionKind] = frozenset(
+    {ActionKind.SERVICE_RESTART, ActionKind.SERVICE_STOP, ActionKind.SERVICE_START}
+)
+#: A recovery step's extra verification, after the kind's own state check.
+VERIFY_ALERT_RESOLVED = "alert_resolved"
+VERIFY_CHECK_PREFIX = "check:"
 MAX_SOP_STEPS = 5
 MAX_NOTE_CHARS = 240
 
@@ -41,6 +54,19 @@ class SopStep:
     kind: ActionKind
     #: Reviewed, redacted at ingest; at most ``MAX_NOTE_CHARS``.
     note: str
+    #: ADR-0027: the catalog service a recovery step acts on (``None`` for a note).
+    target: str | None = None
+    #: ADR-0027: ``alert_resolved`` or ``check:<hypothesis>`` (``None``: the state check only).
+    verify: str | None = None
+
+    @property
+    def recovery(self) -> bool:
+        return self.kind in RECOVERY_SOP_KINDS
+
+    def body(self) -> list[str]:
+        """What the digest covers: a note step's three fields, a recovery step's five."""
+        base = [self.id, self.kind.value, self.note]
+        return base if not self.recovery else [*base, self.target or "", self.verify or ""]
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +80,7 @@ class Sop:
         """sha256 of the block (``when`` and every step), the first 12 hex digits."""
         body = {
             "when": list(self.when),
-            "steps": [[s.id, s.kind.value, s.note] for s in self.steps],
+            "steps": [s.body() for s in self.steps],
         }
         raw = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(raw).hexdigest()[:12]
@@ -89,6 +115,11 @@ class SopMatch:
             "step": self.step.id,
             "kind": self.step.kind.value,
             "note": self.step.note,
+            **(
+                {"target": self.step.target, "verify": self.step.verify}
+                if self.step.recovery
+                else {}
+            ),
         }
 
 
@@ -116,7 +147,10 @@ def unique_steps(matches: Iterable[SopMatch]) -> list[SopMatch]:
 __all__ = [
     "MAX_NOTE_CHARS",
     "MAX_SOP_STEPS",
+    "RECOVERY_SOP_KINDS",
     "SOP_KINDS",
+    "VERIFY_ALERT_RESOLVED",
+    "VERIFY_CHECK_PREFIX",
     "Sop",
     "SopMatch",
     "SopStep",

@@ -516,6 +516,7 @@ END;
 - **INV-01 tests (CI, all must be green, both engines):** `test_gate_rejected_approval_blocked` · `test_gate_expired_approval_blocked` · `test_gate_payload_hash_mismatch_blocked` · `test_gate_grant_expired_or_out_of_scope_blocked` · `test_gate_grant_pending_not_enforceable` · `test_gate_approval_single_use` (second outbox row on an executed approval → ABORT) · `test_outbox_immutable_after_insert` · `test_executor_rehash_mismatch_aborts` · `test_customer_comm_never_by_policy_grant` (a customer-facing kind with a valid grant → ABORT) · `test_comms_plan_revoked_blocked` · `test_self_approval_blocked` · `test_create_page_never_executable`.
 - **Idempotency (INV-04):** `outbox.idempotency_key` is `UNIQUE`, and **every external effect, comms included, is an outbox row** (§6.3). SQLite has no `SELECT … FOR UPDATE`; claims are `BEGIN IMMEDIATE` plus a status compare-and-swap (`UPDATE … SET status='claimed' WHERE id=? AND status='pending'`). The immutability trigger allows this, because `status` is not a protected column.
 - **The honest guarantee is *effectively-once*, not *structurally-once*.** There is a crash window between "external send succeeded" and "we marked it sent", and ServiceNow and email don't accept our idempotency key. So we do **read-before-write reconciliation**: before any send, query the target for a record carrying our stable `idempotency_key` (embedded as a comment marker or field), and no-op if it is present. We claim at-least-once delivery plus an effectively-once *effect*, and we **measure** double-sends in the soak (target 0).
+- **System kinds (ADR-0027)** act on a system, not a ticket: `service_restart`, `service_stop`, `service_start` (and `record_update`). Their proposal carries a **dry run** in its hashed payload: the operation, the container and the state it was read in. When the row runs, the executor checks the **preconditions** (the state still matches the dry run) and fails the step otherwise. A retried claim first looks for the step's **effect** (the container restarted after the dry run, stopped or running) instead of acting twice (INV-04). They are approval-only: the gate never grant-approves them in v0.2. A recovery runbook proposes its steps **one at a time**: the `runbook.advance` job verifies each executed step (its effect, then the step's `alert_resolved` or `check:<hypothesis>`) before proposing the next with a fresh dry run. A step not verified within 5 minutes fails, and the case goes to a person.
 
 ### 6.3 Comms — plans are approved proposals, sends are outbox rows
 
@@ -759,9 +760,14 @@ Every action kind used anywhere (proposals, outbox, grants, docs, tests) comes f
 | `fulfill_request` | T2 | depends on the catalog item | approval or literal-scope grant | v0.2, C7 |
 | `comms_plan` | T2 | (meta) | approval only | the plan itself (§6.3) |
 | `create_page` | — | — | **never executable in v0.x** | non-goal (§13, §14) |
+| `service_restart` | T2 | internal | approval only | a catalog service's container, through the write credential's proxy; dry run, preconditions, verification (ADR-0027 §3). No revert, so never auto mode |
+| `service_stop` | T2 | internal | approval only (two-person) | revert: `service_start` |
+| `service_start` | T2 | internal | approval only | revert: `service_stop` |
+| `record_update` | T2 | internal | approval only (two-person) | a reviewed single-row update keyed by one id; revert: the previous value |
 
 - `CUSTOMER_FACING_KINDS = {watch_list_add_customer, customer_comment, send_email_customer, create_ticket_customer}`. These are never grant-authorized (trigger, §6.2).
 - `NEVER_EXECUTABLE_KINDS = {create_page}` (trigger, §6.2).
+- `SYSTEM_KINDS = {service_restart, service_stop, service_start, record_update}` act on a system, not a ticket (ADR-0027). `TWO_PERSON_KINDS = {service_stop, record_update}` need two different approvers.
 - Both sets are generated into the trigger literals at migration time (`test_trigger_kind_lists_match_code`).
 
 ---

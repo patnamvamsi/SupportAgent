@@ -547,6 +547,27 @@ catalog_review = sa.Table(
     sa.Column("updated_ts", sa.BigInteger, nullable=False),
 )
 
+# 0027 (WP-217, ADR-0027): a recovery runbook's steps as they run.
+runbook_steps = sa.Table(
+    "runbook_steps",
+    metadata,
+    sa.Column("id", sa.Text, primary_key=True),
+    sa.Column("tenant_id", sa.Text, nullable=False),
+    sa.Column("case_id", sa.Text, sa.ForeignKey("cases.id"), nullable=False),
+    sa.Column("proposal_id", sa.Text, sa.ForeignKey("proposals.id"), nullable=False, unique=True),
+    sa.Column("sop_doc", sa.Text, nullable=False),
+    sa.Column("sop_hash", sa.Text, nullable=False),
+    sa.Column("step_id", sa.Text, nullable=False),
+    sa.Column("status", sa.Text, nullable=False, server_default=sa.text("'proposed'")),
+    sa.Column("reason", sa.Text, nullable=True),
+    sa.Column("created_ts", sa.BigInteger, nullable=False),
+    sa.Column("executed_ts", sa.BigInteger, nullable=True),
+    sa.Column("decided_ts", sa.BigInteger, nullable=True),
+    sa.CheckConstraint(
+        "status IN ('proposed', 'verified', 'failed', 'stopped')", name="ck_runbook_steps_status"
+    ),
+)
+
 # 0010 (WP-109): the three feedback moments (ARCH §8.3).
 feedback = sa.Table(
     "feedback",

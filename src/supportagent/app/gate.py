@@ -43,6 +43,7 @@ from supportagent.domain.ids import IdPrefix
 from supportagent.domain.kinds import (
     CUSTOMER_FACING_KINDS,
     NEVER_EXECUTABLE_KINDS,
+    SYSTEM_KINDS,
     ActionKind,
 )
 from supportagent.domain.model.action import ActionSpec
@@ -176,6 +177,8 @@ class GateService:
             kind not in NEVER_EXECUTABLE_KINDS
             and kind not in CUSTOMER_FACING_KINDS
             and kind is not ActionKind.COMMS_PLAN
+            # ADR-0027: a step on a system waits for a person in v0.2.
+            and kind not in SYSTEM_KINDS
         )
         grant = self._covering_grant(tenant_id, kind, scope, now_ts) if grant_eligible else None
         grant_id, auto = self._auto_check(

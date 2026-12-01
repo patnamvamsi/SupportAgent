@@ -63,7 +63,8 @@ In a Confluence space (BL-051), page labels carry the same scope: `hypothesis-<i
 A Git doc can carry a procedure: `sop: {when: [<hypothesis ids>], steps: [{id, kind, note}]}`.
 
 - When RCA's tools SUPPORT a hypothesis in `when`, each step becomes a proposal.
-- `kind` must be an existing internal note kind (`work_note` or `enrich_page`). Anything else is refused at load, as is a new action kind.
+- `kind` must be an existing internal note kind (`work_note` or `enrich_page`), or a recovery kind (ADR-0027): `service_restart`, `service_stop` or `service_start`. Anything else is refused at load, as is a new action kind.
+- A recovery step names its `target` (a catalog service, whose `container` the write credential's proxy knows) and may name a `verify`: `alert_resolved`, or `check:<hypothesis>` (that pack check no longer holds). A note step has neither. Recovery steps are proposed one at a time, each with its dry run, and the next only after the one before was verified.
 - `note` (at most 240 characters) is redacted at ingest and wrapped in a fixed template.
 - The proposal's scope is `sop:<doc>@<hash>:<step>:<kind>`. No service-wide setup grant covers it, so a step waits for a human approval, and editing the SOP changes the scope.
 - Auto mode (ADR-0014 part 2) is not an extension: an admin turns it on per step with `supportagent sop auto <scope> --check … --max-per-day N` plus an approval in `/ui/grants`. An analyst can't grant it from a pack or a doc.

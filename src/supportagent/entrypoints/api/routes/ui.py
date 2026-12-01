@@ -94,6 +94,14 @@ def _date(ts: int | None) -> str:
     return "—" if ts is None else datetime.fromtimestamp(int(ts), UTC).strftime("%Y-%m-%d")
 
 
+def _when(ts: int | None) -> str:
+    return (
+        "—"
+        if ts is None
+        else datetime.fromtimestamp(int(ts), UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+    )
+
+
 _ENV = Environment(
     loader=FileSystemLoader(_HERE / "templates"),
     autoescape=select_autoescape(["html"]),
@@ -109,7 +117,7 @@ def _secs(value: int | None) -> str:
     return "—" if value is None else f"{value}s"
 
 
-_ENV.filters.update(age=_age, ttl=_ttl, date=_date, pct=_pct, secs=_secs)
+_ENV.filters.update(age=_age, ttl=_ttl, date=_date, when=_when, pct=_pct, secs=_secs)
 
 _STATUS_TITLES = {403: "Forbidden", 404: "Not found", 409: "Conflict", 422: "Invalid"}
 

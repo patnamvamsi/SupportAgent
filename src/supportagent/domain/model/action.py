@@ -16,7 +16,7 @@ class TargetRef(DomainModel):
     """Where the action acts (01 §4)."""
 
     service: str
-    system: Literal["servicenow", "airflow", "gha", "pager", "email"]
+    system: Literal["servicenow", "airflow", "gha", "pager", "email", "docker", "records"]
     ref: str
 
 

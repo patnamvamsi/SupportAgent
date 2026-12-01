@@ -49,6 +49,7 @@ EXPECTED_TABLES = frozenset(
         "detector_review",
         "detector_watch",
         "catalog_review",
+        "runbook_steps",
         "cases",
         "alerts",
         "blobs",

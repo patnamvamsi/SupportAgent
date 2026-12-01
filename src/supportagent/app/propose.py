@@ -23,6 +23,7 @@ from supportagent.domain.model.action import ActionSpec, TargetRef
 from supportagent.domain.model.case import Case
 from supportagent.domain.model.catalog import CatalogView
 from supportagent.domain.routing import Route
+from supportagent.domain.runbook_run import OPERATIONS, REVERT_OF, ContainerState, dry_run
 from supportagent.domain.scopes import is_service_scoped, record_scope, service_scope
 from supportagent.domain.sop import SopMatch, sop_scope
 
@@ -33,6 +34,7 @@ _PAGE_RECOMMENDED_TEMPLATE_ID = "page_recommended_v1"
 _SOP_STEP_TEMPLATE_ID = "sop_step_v1"
 _RCA_PAGE_TEMPLATE_ID = "enrich_page_rca_v1"
 _RETRACTION_TEMPLATE_ID = "retraction_v1"
+_RECOVERY_STEP_TEMPLATE_ID = "recovery_step_v1"
 
 
 def build_action_specs(route: Route, case: Case, catalog: CatalogView) -> list[ActionSpec]:
@@ -156,6 +158,40 @@ def sop_step_spec(
         target=TargetRef(service=service, system="servicenow", ref=external_id),
         scope=sop_scope(match),
         payload=payload,
+    )
+
+
+def recovery_step_spec(match: SopMatch, *, container: str, state: ContainerState) -> ActionSpec:
+    """ADR-0027: one recovery step as a proposal, with its dry run.
+
+    The dry run (the operation, the container and the state now) is part of the
+    hashed payload, so the approver signs exactly what will be checked and done.
+    The text is a fixed template around the SOP's reviewed note; the scope is the
+    SOP's own literal scope, which no setup grant covers.
+    """
+    step = match.step
+    revert = REVERT_OF[step.kind]
+    shown = "running" if state.running else "stopped"
+    text = (
+        f"Recovery step for {match.hypothesis}: {match.title}, step {step.id}: "
+        f"{OPERATIONS[step.kind]} {container} (service {step.target}, now {shown}). {step.note}"
+    )
+    return ActionSpec(
+        kind=step.kind,
+        target=TargetRef(service=step.target or "", system="docker", ref=container),
+        scope=sop_scope(match),
+        payload={
+            "template_id": _RECOVERY_STEP_TEMPLATE_ID,
+            "sop_doc": match.doc_id,
+            "sop_hash": match.content_hash,
+            "sop_step": step.id,
+            "hypothesis": match.hypothesis,
+            "target_service": step.target or "",
+            "verify": step.verify,
+            "dry_run": dry_run(step.kind, container, state),
+            "revert": revert.value if revert is not None else None,
+            "text": text,
+        },
     )
 
 

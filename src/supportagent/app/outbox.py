@@ -29,11 +29,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from types import TracebackType
-from typing import Any, Literal, Protocol, Self
+from typing import Any, Literal, Protocol, Self, cast
 
 import sqlalchemy as sa
 
-from supportagent.app.handlers import JOURNAL_KINDS, Handler, marker
+from supportagent.app.handlers import JOURNAL_KINDS, Handler, SystemHandler, marker
 from supportagent.domain.errors import (
     ConfigError,
     DomainValidationError,
@@ -44,7 +44,7 @@ from supportagent.domain.events import EventKind
 from supportagent.domain.hashing import canonical_json, payload_hash
 from supportagent.domain.idempotency import approval_key, grant_key
 from supportagent.domain.ids import IdPrefix
-from supportagent.domain.kinds import CUSTOMER_FACING_KINDS, ActionKind
+from supportagent.domain.kinds import CUSTOMER_FACING_KINDS, SYSTEM_KINDS, ActionKind
 from supportagent.domain.lifecycle import CaseEvent, CaseStatus, next_status
 from supportagent.domain.model.action import ActionSpec
 from supportagent.domain.model.event import Event
@@ -184,10 +184,11 @@ class _Claim:
 
     row: dict[str, Any]
     kind: ActionKind
-    handler: Handler
+    handler: Handler | SystemHandler
     payload: Mapping[str, Any]
-    table: RecordType
-    external_id: str
+    #: ``None`` for a system kind (ADR-0027): it acts on a system, not a ticket.
+    table: RecordType | None
+    external_id: str | None
     token: int  # claimed_at_ts — the fencing token for the outcome write
 
     @property
@@ -291,6 +292,7 @@ class OutboxExecutor:
         crash_hook: Callable[[str], None] | None = None,
         send_budget_s: float | None = None,
         dlp: Callable[[str], Mapping[str, int]] | None = None,
+        system_handlers: Mapping[ActionKind, SystemHandler] | None = None,
     ) -> None:
         if send_budget_s is not None and lease_s <= send_budget_s:
             raise ConfigError(  # noqa: TRY003
@@ -310,6 +312,8 @@ class OutboxExecutor:
         self._crash_hook = crash_hook
         #: WP-207: outbound DLP over customer-facing bodies; detector class -> count.
         self._dlp = dlp
+        #: ADR-0027: system kinds' handlers (container steps), when a credential is bound.
+        self._system_handlers = system_handlers or {}
         self._writer = OutboxWriter(uow=uow, repo=repo, ids=ids)
 
     # --- enqueue ------------------------------------------------------------
@@ -326,7 +330,7 @@ class OutboxExecutor:
 
     # --- run_once -----------------------------------------------------------
 
-    def run_once(self, now: datetime) -> ExecResult:
+    def run_once(self, now: datetime) -> ExecResult:  # noqa: PLR0911 — each way a row ends
         """Claim and process the next due outbox row (or report none due).
 
         Three steps, never one transaction across the external call:
@@ -340,7 +344,9 @@ class OutboxExecutor:
 
         # INV-04: reconcile journal kinds against the external marker.
         key = str(claim.row["idempotency_key"])
-        if claim.kind in JOURNAL_KINDS:
+        if claim.kind in SYSTEM_KINDS:
+            return self._run_system(claim, now, now_ts, key)
+        if claim.kind in JOURNAL_KINDS and claim.table is not None and claim.external_id:
             try:
                 found = self._sink.find_marker(claim.table, claim.external_id, marker(key))
             except ExternalServiceError as exc:
@@ -364,10 +370,37 @@ class OutboxExecutor:
 
     # --- steps --------------------------------------------------------------
 
+    def _run_system(self, claim: _Claim, now: datetime, now_ts: int, key: str) -> ExecResult:
+        """ADR-0027: a system step. A retried claim first looks for the effect (INV-04)."""
+        handler = cast("SystemHandler", claim.handler)  # _claim picked it by kind
+        try:
+            found = handler.reconcile(claim.payload) if claim.attempts > 0 else None
+            if found is not None:
+                return self._record_done(claim, now, now_ts, found.as_text(), "reconciled")
+            self._crash("after_reconcile")
+            if claim.attempts >= self._max_attempts:
+                return self._finalize_failure(
+                    claim, now, claim.attempts, "retry budget exhausted", consume_attempt=False
+                )
+            ref = handler.execute(claim.payload, key)
+        except DomainValidationError as exc:
+            why = str(exc.errors()[0]["msg"]).removeprefix("Value error, ")
+            return self._finalize_failure(claim, now, claim.attempts + 1, why)
+        except ExternalServiceError as exc:
+            attempts = claim.attempts + 1
+            if exc.retryable and attempts < self._max_attempts:
+                return self._record_retry(claim, now, now_ts, attempts, str(exc))
+            return self._finalize_failure(claim, now, attempts, f"external failure: {exc}")
+        self._crash("after_send")
+        return self._record_done(claim, now, now_ts, ref.as_text(), "sent")
+
     def _send(self, claim: _Claim, now: datetime, now_ts: int, key: str) -> ExecResult:
         """Execute the handler (no transaction open) and record the outcome."""
+        handler = cast("Handler", claim.handler)  # system kinds run in _run_system
+        if claim.table is None or claim.external_id is None:
+            return self._finalize_failure(claim, now, claim.attempts + 1, "no external target")
         try:
-            ref = claim.handler.execute(
+            ref = handler.execute(
                 sink=self._sink,
                 table=claim.table,
                 external_id=claim.external_id,
@@ -415,7 +448,11 @@ class OutboxExecutor:
             self._crash("after_rehash")
 
             kind = ActionKind(row["action_kind"])
-            handler = self._handlers.get(kind)
+            handler: Handler | SystemHandler | None = (
+                self._system_handlers.get(kind)
+                if kind in SYSTEM_KINDS
+                else self._handlers.get(kind)
+            )
             if handler is None:
                 return self._abort(row, token, now, f"no handler for kind {kind.value}")
 
@@ -428,6 +465,10 @@ class OutboxExecutor:
                 classes = ", ".join(f"{k} x{v}" for k, v in sorted(found.items()))
                 return self._abort(row, token, now, f"outbound DLP blocked the send ({classes})")
 
+            if kind in SYSTEM_KINDS:
+                self._uow.commit()
+                return _Claim(row=row, kind=kind, handler=handler, payload=payload, table=None,
+                              external_id=None, token=token)  # fmt: skip
             case = self._case(row["case_id"])
             if case is None or not case.get("external_table") or not case.get("external_id"):
                 return self._abort(row, token, now, "case has no external target")

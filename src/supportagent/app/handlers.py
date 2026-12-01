@@ -21,6 +21,8 @@ from typing import Protocol
 from supportagent.domain.errors import DomainValidationError
 from supportagent.domain.kinds import ActionKind
 from supportagent.domain.model.external import ExternalRef
+from supportagent.domain.runbook_run import OPERATIONS, done, precondition
+from supportagent.ports.control import ContainerControl, Operation
 from supportagent.ports.paging import PagingIntegration
 from supportagent.ports.tickets import NoteVisibility, RecordType, TicketSink
 
@@ -174,6 +176,76 @@ def build_handlers(paging: PagingIntegration | None = None) -> dict[ActionKind, 
     return handlers
 
 
+class SystemHandler(Protocol):
+    """Executes one outbox row of a system kind (ADR-0027): no ticket involved."""
+
+    def reconcile(self, payload: Mapping[str, object]) -> ExternalRef | None:
+        """The effect, if a previous attempt already had it (INV-04); else ``None``."""
+        ...
+
+    def execute(self, payload: Mapping[str, object], idempotency_key: str) -> ExternalRef:
+        """Check the preconditions, then act. A failed precondition is a
+        ``DomainValidationError``: the step fails and a person looks again."""
+        ...
+
+
+class ContainerHandler:
+    """``service_restart``/``stop``/``start`` through the control proxy (ADR-0027 §3).
+
+    The payload's ``dry_run`` names the container, the operation and the state the
+    approver saw. The state must still match when it runs; afterwards the effect is
+    what reconciliation and the runbook's verification look for.
+    """
+
+    def __init__(self, control: ContainerControl, kind: ActionKind) -> None:
+        self._control = control
+        self._kind = kind
+
+    def _dry(self, payload: Mapping[str, object]) -> tuple[str, Mapping[str, object]]:
+        dry = payload.get("dry_run")
+        if not isinstance(dry, Mapping) or not isinstance(dry.get("container"), str):
+            raise DomainValidationError("a container step's payload carries its dry run")  # noqa: TRY003
+        if dry.get("operation") != OPERATIONS[self._kind]:
+            raise DomainValidationError("the dry run's operation isn't this kind's")  # noqa: TRY003
+        return str(dry["container"]), dry
+
+    def _ref(self, container: str, how: str) -> ExternalRef:
+        return ExternalRef(system="docker", ref=f"{container}:{OPERATIONS[self._kind]}:{how}")
+
+    def reconcile(self, payload: Mapping[str, object]) -> ExternalRef | None:
+        container, dry = self._dry(payload)
+        if done(self._kind, dry, self._control.state(container)):
+            return self._ref(container, "already")
+        return None
+
+    def execute(self, payload: Mapping[str, object], idempotency_key: str) -> ExternalRef:
+        container, dry = self._dry(payload)
+        why = precondition(self._kind, dry, self._control.state(container))
+        if why is not None:
+            raise DomainValidationError(f"precondition failed: {why}")  # noqa: TRY003
+        operation: Operation = "restart"
+        if self._kind is ActionKind.SERVICE_STOP:
+            operation = "stop"
+        elif self._kind is ActionKind.SERVICE_START:
+            operation = "start"
+        self._control.act(container, operation)
+        return self._ref(container, "accepted")
+
+
+def build_system_handlers(control: ContainerControl | None) -> dict[ActionKind, SystemHandler]:
+    """ADR-0027: the container kinds, once a control credential is bound.
+
+    ``service_stop`` needs two approvers; it is wired once the two-person rule is
+    enforced at the database edge (WP-218).
+    """
+    if control is None:
+        return {}
+    return {
+        kind: ContainerHandler(control, kind)
+        for kind in (ActionKind.SERVICE_RESTART, ActionKind.SERVICE_START)
+    }
+
+
 #: Kinds whose effect is a journal entry — reconciled via ``find_marker``
 #: (INV-04). ``ticket_update`` reconciles via the sink's read-compare instead.
 JOURNAL_KINDS: frozenset[ActionKind] = frozenset(
@@ -185,11 +257,14 @@ __all__ = [
     "HANDLERS",
     "JOURNAL_KINDS",
     "NO_OPEN_PAGE",
+    "ContainerHandler",
     "CustomerCommentHandler",
     "EnrichPageHandler",
     "Handler",
+    "SystemHandler",
     "TicketUpdateHandler",
     "WorkNoteHandler",
     "build_handlers",
+    "build_system_handlers",
     "marker",
 ]

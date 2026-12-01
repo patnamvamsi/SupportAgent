@@ -22,6 +22,10 @@ class ActionKind(StrEnum):
     FULFILL_REQUEST = "fulfill_request"
     COMMS_PLAN = "comms_plan"
     CREATE_PAGE = "create_page"
+    SERVICE_RESTART = "service_restart"
+    SERVICE_STOP = "service_stop"
+    SERVICE_START = "service_start"
+    RECORD_UPDATE = "record_update"
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,7 +37,7 @@ class KindMeta:
     paths: str
 
 
-# The 12 kinds of ARCH §12.2, verbatim (cell text after ** and ` stripping).
+# The kinds of ARCH §12.2, verbatim (cell text after ** and ` stripping).
 KIND_META: Mapping[ActionKind, KindMeta] = {
     ActionKind.WORK_NOTE: KindMeta(
         Tier.T1, "internal", "grant (customer-approved at setup) or approval"
@@ -57,6 +61,10 @@ KIND_META: Mapping[ActionKind, KindMeta] = {
     ),
     ActionKind.COMMS_PLAN: KindMeta(Tier.T2, "(meta)", "approval only"),
     ActionKind.CREATE_PAGE: KindMeta(None, "—", "never executable in v0.x"),
+    ActionKind.SERVICE_RESTART: KindMeta(Tier.T2, "internal", "approval only"),
+    ActionKind.SERVICE_STOP: KindMeta(Tier.T2, "internal", "approval only (two-person)"),
+    ActionKind.SERVICE_START: KindMeta(Tier.T2, "internal", "approval only"),
+    ActionKind.RECORD_UPDATE: KindMeta(Tier.T2, "internal", "approval only (two-person)"),
 }
 
 # 01 §7.7: the kinds whose effect reaches the customer.
@@ -71,3 +79,19 @@ CUSTOMER_FACING_KINDS: frozenset[ActionKind] = frozenset(
 
 # 01 §7.7: never executable in v0.x — recommend only.
 NEVER_EXECUTABLE_KINDS: frozenset[ActionKind] = frozenset({ActionKind.CREATE_PAGE})
+
+# ADR-0027 §3: kinds that act on a system, not on a ticket. They run through
+# their own handlers and the write credential bound for exactly their scope.
+SYSTEM_KINDS: frozenset[ActionKind] = frozenset(
+    {
+        ActionKind.SERVICE_RESTART,
+        ActionKind.SERVICE_STOP,
+        ActionKind.SERVICE_START,
+        ActionKind.RECORD_UPDATE,
+    }
+)
+
+# ADR-0027 (maintainer, 2026-12-01): two different people approve these.
+TWO_PERSON_KINDS: frozenset[ActionKind] = frozenset(
+    {ActionKind.SERVICE_STOP, ActionKind.RECORD_UPDATE}
+)

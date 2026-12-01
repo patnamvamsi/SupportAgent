@@ -11,7 +11,18 @@
   <span class="muted">Trace</span><span><a href="/api/v1/traces/{{ p.trace_id }}">{{ p.trace_id }}</a></span>
 </div>
 
-<h2>What will be posted</h2>
+{% set dry = p.payload.get("dry_run") %}
+{% if dry %}
+<h2>Dry run</h2>
+<p class="muted">What will run, and the state it was read in. When it runs, the state must still match; otherwise the step fails and nothing is done.</p>
+<div class="grid" id="dry-run">
+  <span class="muted">Operation</span><span><strong>{{ dry.operation }}</strong> <code>{{ dry.container }}</code> (service {{ p.payload.get("target_service") }})</span>
+  <span class="muted">State now</span><span>{{ "running" if dry.before.running else "stopped" }}{% if dry.before.started_at %}, started {{ dry.before.started_at | when }}{% endif %}</span>
+  <span class="muted">Verified by</span><span>the container {{ {"restart": "restarting", "stop": "stopping", "start": "running"}[dry.operation] }}{% if p.payload.get("verify") == "alert_resolved" %}, then the case's alert resolving{% elif p.payload.get("verify") %}, then <code>{{ p.payload.get("verify")[6:] }}</code> no longer holding{% endif %}</span>
+  <span class="muted">Revert</span><span>{{ p.payload.get("revert") or "none: a restart can't be undone" }}</span>
+</div>
+{% endif %}
+<h2>{{ "What it does" if dry else "What will be posted" }}</h2>
 <pre id="payload-preview">{{ p.preview }}</pre>
 <h2>Exact payload (approved bytes)</h2>
 <pre id="payload-raw">{{ p.payload_json }}</pre>
