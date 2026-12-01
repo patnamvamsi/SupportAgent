@@ -243,18 +243,19 @@
   <section class="seal-box" aria-labelledby="outcome-h">
     <h2 id="outcome-h">Outcome</h2>
     <p class="muted">This case has no ticket, so a person resolves it. What you record here is what it really was: each outcome calibrates the label triage gave and proves (or not) the RCA's cause.</p>
-    <form method="post" action="/ui/cases/{{ c.case.id }}/outcome" class="outcome">
+    <form method="post" action="/ui/cases/{{ c.case.id }}/outcome" class="outcome" data-outcome>
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-      <label>What it was
-        <select name="classification">{% for l in outcome.labels %}
-          <option value="{{ l }}"{% if l == (c.case.classification or (c.decision.classification if c.decision else "")) %} selected{% endif %}>{{ l }}</option>{% endfor %}
+      {% set triaged = c.case.classification or (c.decision.classification if c.decision else "") %}
+      <label data-need="what it was">What it was
+        <select name="classification">{% if triaged not in outcome.labels %}<option value="" selected>— pick one —</option>{% endif %}{% for l in outcome.labels %}
+          <option value="{{ l }}"{% if l == triaged %} selected{% endif %}>{{ l }}</option>{% endfor %}
         </select></label>
-      <label>Severity
-        <select name="severity">{% for s in outcome.severities %}
+      <label data-need="the severity">Severity
+        <select name="severity">{% if c.case.severity not in outcome.severities %}<option value="" selected>— pick one —</option>{% endif %}{% for s in outcome.severities %}
           <option value="{{ s }}"{% if s == c.case.severity %} selected{% endif %}>{{ s }}</option>{% endfor %}
         </select></label>
       {% if outcome.rca_cause %}
-      <fieldset><legend>The RCA's cause, <code>{{ outcome.rca_cause }}</code>, was</legend>
+      <fieldset data-need="whether the RCA's cause was the real one"><legend>The RCA's cause, <code>{{ outcome.rca_cause }}</code>, was</legend>
         <label><input type="radio" name="cause" value="right"> the real cause</label>
         <label><input type="radio" name="cause" value="wrong"> not the cause</label>
       </fieldset>
@@ -265,7 +266,7 @@
       <fieldset class="recovery"><legend>What you did to recover, in order <span class="muted">(optional)</span></legend>
         {% if outcome.observed %}<p class="muted">Pre-filled with what SupportAgent saw while the case was open: a container that started. Only what you submit is recorded.</p>{% endif %}
         {% for row in outcome.rows %}
-        <div class="step-row">
+        <div class="step-row" data-need="step {{ loop.index }}: both what was done and which service">
           <select name="step_kind_{{ loop.index0 }}" aria-label="Step {{ loop.index }}: what was done"><option value="">—</option>{% for k, label in outcome.recovery_kinds.items() %}
             <option value="{{ k }}"{% if row and row.kind == k %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
           <select name="step_target_{{ loop.index0 }}" aria-label="Step {{ loop.index }}: which service"><option value="">—</option>{% for t in outcome.targets %}
@@ -273,13 +274,14 @@
           {% if row and row.observed %}<input type="hidden" name="step_observed_{{ loop.index0 }}" value="1"><span class="chip" title="SupportAgent saw this container start">seen</span>{% endif %}
         </div>
         {% endfor %}
-        <label>How you knew it had recovered
+        <label data-need="how you knew it had recovered">How you knew it had recovered
           <select name="confirmed_by"><option value="">—</option><option value="alert_resolved">the alert resolved</option>{% if outcome.checks %}<option value="check">a check stopped holding</option>{% endif %}</select></label>
-        {% if outcome.checks %}<label>Which check
+        {% if outcome.checks %}<label data-need="which check">Which check
           <select name="check"><option value="">—</option>{% for h in outcome.checks %}<option value="{{ h }}">{{ h }}</option>{% endfor %}</select></label>{% endif %}
       </fieldset>
       {% endif %}
-      <button type="submit" class="seal">Resolve with this outcome</button>
+      <p class="outcome-needs" id="outcome-needs" data-outcome-needs aria-live="polite" hidden></p>
+      <button type="submit" class="seal" aria-describedby="outcome-needs">Resolve with this outcome</button>
     </form>
   </section>
   {% endif %}
