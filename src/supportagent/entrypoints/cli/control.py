@@ -16,7 +16,7 @@ from pathlib import Path
 import typer
 
 from supportagent.app.control_binding import ControlVerdict
-from supportagent.bootstrap import control_command
+from supportagent.bootstrap import control_command, record_control_command
 from supportagent.config.loader import load_config_default
 from supportagent.domain.errors import ConfigError, DomainValidationError
 
@@ -83,3 +83,62 @@ def unbind(config: Path = _CONFIG, by: str = _BY) -> None:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(2) from exc
     typer.echo("unbound" if removed else "no control credential was bound")
+
+
+_DATABASE = typer.Option(..., "--database", help="A catalog database name (tools.records).")
+_TABLE = typer.Option(..., "--table", help="The table, schema-qualified or not.")
+_COLUMN = typer.Option(..., "--column", help="The one column the role may update.")
+_KEY = typer.Option(..., "--key", help="The key column a step's row id matches.")
+
+
+@app.command("bind-record")
+def bind_record(  # noqa: PLR0913, PLR0917 — the column, then the usual options
+    database: str = _DATABASE,
+    table: str = _TABLE,
+    column: str = _COLUMN,
+    key: str = _KEY,
+    config: Path = _CONFIG,
+    stdin: bool = typer.Option(False, "--stdin", help="Read the DSN from standard input."),
+    by: str = _BY,
+) -> None:
+    """Prove a Postgres role may update exactly one column of one table, then bind it."""
+    secret = (
+        sys.stdin.readline().strip()
+        if stdin
+        else typer.prompt("the role's DSN", hide_input=True).strip()
+    )
+    try:
+        found = record_control_command(
+            load_config_default(config), lambda b: b.bind(secret, actor=by),
+            database=database, table=table, column=column, key=key,
+        )  # fmt: skip
+    except (ConfigError, DomainValidationError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    _print(found)
+    if found.bound:
+        typer.echo(f"bound: {database} {table}.{column}, keyed by {key}, and nothing else")
+        return
+    typer.echo(f"refused, nothing stored: {found.why}", err=True)
+    raise typer.Exit(1)
+
+
+@app.command("unbind-record")
+def unbind_record(  # noqa: PLR0913, PLR0917 — the column, then the usual options
+    database: str = _DATABASE,
+    table: str = _TABLE,
+    column: str = _COLUMN,
+    key: str = _KEY,
+    config: Path = _CONFIG,
+    by: str = _BY,
+) -> None:
+    """Take a record credential out of the vault."""
+    try:
+        removed = record_control_command(
+            load_config_default(config), lambda b: b.unbind(actor=by),
+            database=database, table=table, column=column, key=key,
+        )  # fmt: skip
+    except ConfigError as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    typer.echo("unbound" if removed else "no credential was bound for that column")

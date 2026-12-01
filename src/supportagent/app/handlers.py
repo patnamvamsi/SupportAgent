@@ -21,8 +21,9 @@ from typing import Protocol
 from supportagent.domain.errors import DomainValidationError
 from supportagent.domain.kinds import ActionKind
 from supportagent.domain.model.external import ExternalRef
+from supportagent.domain.record_update import RecordChange, record_done, record_precondition
 from supportagent.domain.runbook_run import OPERATIONS, done, precondition
-from supportagent.ports.control import ContainerControl, Operation
+from supportagent.ports.control import ContainerControl, Operation, RecordControl
 from supportagent.ports.paging import PagingIntegration
 from supportagent.ports.tickets import NoteVisibility, RecordType, TicketSink
 
@@ -232,17 +233,56 @@ class ContainerHandler:
         return self._ref(container, "accepted")
 
 
-def build_system_handlers(control: ContainerControl | None) -> dict[ActionKind, SystemHandler]:
-    """ADR-0027: the container kinds, once a control credential is bound.
+class RecordHandler:
+    """``record_update`` (ADR-0027 §3): a compare-and-set on the value the approvers saw."""
 
-    ``service_stop`` needs two approvers, which the outbox trigger enforces (0029).
+    def __init__(self, records: RecordControl) -> None:
+        self._records = records
+
+    @staticmethod
+    def _dry(payload: Mapping[str, object]) -> tuple[RecordChange, Mapping[str, object]]:
+        dry = payload.get("dry_run")
+        change = RecordChange.from_dict(dry.get("change")) if isinstance(dry, Mapping) else None
+        if change is None or not isinstance(dry, Mapping):
+            raise DomainValidationError("a record_update payload carries its dry run")  # noqa: TRY003
+        return change, dry
+
+    @staticmethod
+    def _ref(change: RecordChange, how: str) -> ExternalRef:
+        return ExternalRef(system="records", ref=f"{change.scope}:{change.row_id}:{how}")
+
+    def reconcile(self, payload: Mapping[str, object]) -> ExternalRef | None:
+        change, dry = self._dry(payload)
+        if record_done(dry, self._records.read(change)):
+            return self._ref(change, "already")
+        return None
+
+    def execute(self, payload: Mapping[str, object], idempotency_key: str) -> ExternalRef:
+        change, dry = self._dry(payload)
+        why = record_precondition(dry, self._records.read(change))
+        before = dry.get("before")
+        if why is not None or not isinstance(before, str):
+            raise DomainValidationError(f"precondition failed: {why or 'no value before'}")  # noqa: TRY003
+        if self._records.update(change, before) != 1:
+            raise DomainValidationError("precondition failed: the row changed as it was updated")  # noqa: TRY003
+        return self._ref(change, "updated")
+
+
+def build_system_handlers(
+    control: ContainerControl | None, records: RecordControl | None = None
+) -> dict[ActionKind, SystemHandler]:
+    """ADR-0027: the system kinds whose write credential can be bound.
+
+    ``service_stop`` and ``record_update`` need two approvers, which the outbox
+    trigger enforces (0029).
     """
-    if control is None:
-        return {}
-    return {
-        kind: ContainerHandler(control, kind)
-        for kind in (ActionKind.SERVICE_RESTART, ActionKind.SERVICE_STOP, ActionKind.SERVICE_START)
-    }
+    handlers: dict[ActionKind, SystemHandler] = {}
+    if control is not None:
+        for kind in (ActionKind.SERVICE_RESTART, ActionKind.SERVICE_STOP, ActionKind.SERVICE_START):
+            handlers[kind] = ContainerHandler(control, kind)
+    if records is not None:
+        handlers[ActionKind.RECORD_UPDATE] = RecordHandler(records)
+    return handlers
 
 
 #: Kinds whose effect is a journal entry — reconciled via ``find_marker``
@@ -260,6 +300,7 @@ __all__ = [
     "CustomerCommentHandler",
     "EnrichPageHandler",
     "Handler",
+    "RecordHandler",
     "SystemHandler",
     "TicketUpdateHandler",
     "WorkNoteHandler",

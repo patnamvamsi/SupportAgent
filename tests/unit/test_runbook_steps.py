@@ -304,3 +304,44 @@ def test_a_recovery_step_names_its_target_and_a_known_verification() -> None:
     checked = parse(id="a", kind="service_start", note="x", target="feed",
                     verify="check:compose_stalled")  # fmt: skip
     assert checked.steps[0].verify == "check:compose_stalled"
+
+
+class FakeRecords:
+    def __init__(self) -> None:
+        self.rows: dict[tuple[str, str], str] = {("wp_watermarks.last_ts", "feed"): "100"}
+
+    def read(self, change: Any) -> str | None:
+        return self.rows.get((f"{change.table}.{change.column}", change.row_id))
+
+    def update(self, change: Any, before: str) -> int:
+        key = (f"{change.table}.{change.column}", change.row_id)
+        if self.rows.get(key) != before:
+            return 0
+        self.rows[key] = change.value
+        return 1
+
+
+def test_a_record_update_is_proposed_with_its_dry_run_and_verified(world: World) -> None:
+    records = FakeRecords()
+    world.runbooks._records = records
+    world.executor._system_handlers = build_system_handlers(world.control, records)
+    sop = _sop({"id": "advance", "kind": "record_update", "note": "Advance the watermark.",
+                "target": "feed", "record": {"database": "app", "table": "wp_watermarks",
+                "key": "id", "id": "feed", "column": "last_ts", "value": "200"}})  # fmt: skip
+    assert world.runbooks.start(CASE, TRACE, _matches(sop), "rca_1") == 0, (
+        "the feed service doesn't list database app"
+    )
+    feed = CATALOG.services[0].model_copy(update={"databases": ["app"]})
+    world.runbooks._catalog = Catalog(version="1", services=[feed, *CATALOG.services[1:]])
+    assert world.runbooks.start(CASE, TRACE, _matches(sop), "rca_1") == 1
+    (proposal,) = world.pending()
+    assert proposal["payload"]["dry_run"]["before"] == "100"
+    assert proposal["payload"]["dry_run"]["change"]["value"] == "200"
+    for who in ("user_ada", "user_bob"):  # two people
+        world.approvals.approve(
+            proposal["id"], who, seen_hash=proposal["payload_hash"], grants=ADMIN
+        )
+    assert world.executor.run_once(world.clock.now()).status == "sent"
+    assert records.rows[("wp_watermarks.last_ts", "feed")] == "200"
+    assert world.runbooks.advance() == 1
+    assert world.steps() == [("advance", "verified")]

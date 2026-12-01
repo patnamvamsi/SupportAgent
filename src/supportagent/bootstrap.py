@@ -47,6 +47,9 @@ from supportagent.adapters.cel.check import CelCheckCompiler
 from supportagent.adapters.control.docker_proxy import CAN as CONTROL_CAN
 from supportagent.adapters.control.docker_proxy import CANNOT as CONTROL_CANNOT
 from supportagent.adapters.control.docker_proxy import DockerProxyControl, DockerProxyVerifier
+from supportagent.adapters.control.records import CAN as RECORD_CAN
+from supportagent.adapters.control.records import CANNOT as RECORD_CANNOT
+from supportagent.adapters.control.records import PostgresScopeVerifier, PsycopgRecordControl
 from supportagent.adapters.crypto.aead import Aead
 from supportagent.adapters.crypto.vault import FileCredentialVault
 from supportagent.adapters.db.engine import make_engine
@@ -190,7 +193,7 @@ from supportagent.app.component_summaries import (
     SummaryRun,
     summarize_components,
 )
-from supportagent.app.control_binding import CONTROL_REQUEST, ControlBinding
+from supportagent.app.control_binding import CONTROL_REQUEST, RECORDS_PREFIX, ControlBinding
 from supportagent.app.detector_eval import AlertQueue, DetectorEvaluator, DetectorWatchStore
 from supportagent.app.detector_review import DetectorReview, DetectorReviewStore
 from supportagent.app.doctor import Bundle, Doctor, DoctorContext, DoctorReport, default_checks
@@ -342,6 +345,7 @@ from supportagent.domain.plugins import (
 from supportagent.domain.promotion import PromotionGate
 from supportagent.domain.quality import DEFAULT_GATES, QualityGate, SplitCase, split_violations
 from supportagent.domain.readiness import ReadinessPolicy
+from supportagent.domain.record_update import RecordChange
 from supportagent.domain.recovery import RecoveryOptions, RecoveryStep, observed_starts
 from supportagent.domain.runbook_run import ContainerState
 from supportagent.domain.severity import Severity, SeverityStrategy, SourcePrioritySeverity
@@ -446,7 +450,7 @@ from supportagent.evals.scoring import CaseRun
 from supportagent.evals.trace_lab import TraceGates, TraceOutcome, TraceScenario, TraceSuite
 from supportagent.ports.access import AccessVerifier
 from supportagent.ports.clock import Clock
-from supportagent.ports.control import ContainerControl, Operation
+from supportagent.ports.control import ContainerControl, Operation, RecordControl
 from supportagent.ports.diagnostics import AutomationActorStore, DiscoveryProbe, ProbeRows
 from supportagent.ports.events import EventSink
 from supportagent.ports.identity import IdentityProvider
@@ -912,7 +916,9 @@ def build_outbox_executor(  # noqa: PLR0913 — config plus the injectable ports
         lease_s=outbox_claim_lease_s(config, clock=clock),
         send_budget_s=outbox_claim_budget_s(config, clock=clock),
         dlp=_outbound_dlp(),
-        system_handlers=build_system_handlers(_container_control(config, master_key)),
+        system_handlers=build_system_handlers(
+            _container_control(config, master_key), _record_control(config, master_key)
+        ),
     )
 
 
@@ -1355,6 +1361,7 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
             uow=uow,
             gate=gate,
             control=_container_control(config, master_key),
+            records=_record_control(config, master_key),
             catalog=catalog,
             sops=_sop_docs(service_docs, clock, versions),
             clock=clock,
@@ -1415,6 +1422,84 @@ def build_control_binding(
     return binding, uow
 
 
+def build_record_binding(  # noqa: PLR0913 — the store's ports and the one column
+    config: AppConfig,
+    *,
+    engine: Engine,
+    master_key: bytes,
+    database: str,
+    table: str,
+    column: str,
+    key: str,
+) -> tuple[ControlBinding, SqlUnitOfWork]:
+    """ADR-0027 §4: a ``record_update`` credential, for exactly one column of one table."""
+    change = RecordChange(database, table, key, "x", column, "")
+    problems = change.problems()
+    if problems:
+        raise ConfigError(problems[0])
+    clock = SystemClock()
+    uow = SqlUnitOfWork(engine)
+    audit = OnboardingAudit(
+        events=_event_sink(uow, master_key, clock), ids=UlidIdGenerator(), clock=clock,
+        tenant_id=config.tenant.id,
+    )  # fmt: skip
+    binding = ControlBinding(
+        store=credential_vault(config, master_key),
+        verifier=PostgresScopeVerifier(),
+        can=RECORD_CAN,
+        cannot=RECORD_CANNOT,
+        canary=f"{table}|{column}|{key}",
+        audit=audit,
+        clock=clock,
+        timeout_s=config.control.timeout_s,
+        request=f"{RECORDS_PREFIX}{change.scope}",
+        access="record_update",
+    )
+    return binding, uow
+
+
+def record_control_command[T](  # noqa: PLR0913 — the column, then the action
+    config: AppConfig,
+    action: Callable[[ControlBinding], T],
+    *,
+    database: str,
+    table: str,
+    column: str,
+    key: str,
+    master_key: bytes | None = None,
+) -> T:
+    """Run one ``control bind-record|unbind-record`` action with its audit events committed."""
+    secret_key = master_key if master_key is not None else load_master_key_default()
+    engine = make_engine(config.database.url.get_secret_value())
+    try:
+        binding, uow = build_record_binding(
+            config, engine=engine, master_key=secret_key, database=database, table=table,
+            column=column, key=key,
+        )  # fmt: skip
+        with uow:
+            done = action(binding)
+            uow.commit()
+        return done
+    finally:
+        engine.dispose()
+
+
+def _record_control(config: AppConfig, master_key: bytes | None = None) -> RecordControl:
+    """ADR-0027 §4: ``record_update`` through the credentials bound now, by column."""
+
+    def dsns() -> dict[str, str]:
+        if not Path(config.onboarding.credentials_vault).exists():
+            return {}
+        key = master_key if master_key is not None else load_master_key_default()
+        return {
+            cred.request.removeprefix(RECORDS_PREFIX): cred.secret
+            for cred in credential_vault(config, key).all()
+            if cred.request.startswith(RECORDS_PREFIX)
+        }
+
+    return PsycopgRecordControl(dsns, timeout_s=config.control.timeout_s)
+
+
 def control_command[T](
     config: AppConfig,
     action: Callable[[ControlBinding], T],
@@ -1438,11 +1523,25 @@ def control_command[T](
 
 
 def _control_reverified(config: AppConfig, key: bytes) -> list[tuple[str, bool, str]]:
-    """ADR-0027 §4: the control credential's probes again, with the read ones."""
+    """ADR-0027 §4: every write credential's probes again, with the read ones."""
     if not Path(config.onboarding.credentials_vault).exists():
         return []
+    out: list[tuple[str, bool, str]] = []
     found = control_command(config, lambda b: b.reverify(actor="worker"), master_key=key)
-    return [] if found is None else [(CONTROL_REQUEST, found.bound, found.why or "")]
+    if found is not None:
+        out.append((CONTROL_REQUEST, found.bound, found.why or ""))
+    for cred in credential_vault(config, key).all():
+        if not cred.request.startswith(RECORDS_PREFIX):
+            continue
+        database = cred.request.removeprefix(RECORDS_PREFIX).split(":", 1)[0]
+        table, column, column_key = [*cred.target.split("|"), "", "", ""][:3]
+        again = record_control_command(
+            config, lambda b: b.reverify(actor="worker"), database=database, table=table,
+            column=column, key=column_key, master_key=key,
+        )  # fmt: skip
+        if again is not None:
+            out.append((cred.request, again.bound, again.why or ""))
+    return out
 
 
 class _VaultControl:
@@ -1553,6 +1652,7 @@ def build_runbook_job(  # noqa: PLR0913 — config plus the worker's ports and s
         uow=uow,
         gate=gate,
         control=control or _container_control(config, master_key),
+        records=_record_control(config, master_key),
         catalog=catalog,
         sops=_sop_docs(
             build_knowledge_index(config, transport=transport),

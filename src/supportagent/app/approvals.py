@@ -250,13 +250,14 @@ class ApprovalService:
             service=str(row["service"] or ""), system="servicenow", ref=str(row["external_id"])
         )
         if kind in SYSTEM_KINDS:
-            # ADR-0027: a recovery step acts on its own target service's container;
-            # the approver needs that service in scope.
+            # ADR-0027: a recovery step acts on its own target service's container or
+            # record; the approver needs that service in scope.
             dry = payload.get("dry_run") if isinstance(payload.get("dry_run"), dict) else {}
+            change = dry.get("change") if isinstance(dry.get("change"), dict) else None
             target = TargetRef(
                 service=str(payload.get("target_service") or ""),
-                system="docker",
-                ref=str(dry.get("container") or ""),
+                system="records" if change is not None else "docker",
+                ref=str(dry.get("container") or (change or {}).get("id") or ""),
             )
         spec = ActionSpec(kind=kind, target=target, scope=str(row["scope"]), payload=payload)
         return spec, str(row["case_id"]), str(row["trace_id"])

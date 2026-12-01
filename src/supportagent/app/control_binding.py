@@ -31,6 +31,8 @@ from supportagent.ports.credentials import CredentialStore, StoredCredential
 
 #: The vault key of the container control credential.
 CONTROL_REQUEST = "control:docker"
+#: The vault keys of record credentials: ``control:records:<db>:<table>.<column>``.
+RECORDS_PREFIX = "control:records:"
 _SCOPE = "this credential's scope"
 
 
@@ -53,6 +55,8 @@ class ControlBinding:
         audit: OnboardingAudit,
         clock: Clock,
         timeout_s: float = 30.0,
+        request: str = CONTROL_REQUEST,
+        access: str = "container_control",
     ) -> None:
         self._store = store
         self._verifier = verifier
@@ -62,6 +66,9 @@ class ControlBinding:
         self._audit = audit
         self._clock = clock
         self._timeout_s = timeout_s
+        #: The vault key: ``control:docker``, or ``control:records:<db>:<table>.<column>``.
+        self._request = request
+        self._access = access
 
     def bind(self, secret: str, *, actor: str) -> ControlVerdict:
         if not secret.strip():
@@ -71,9 +78,9 @@ class ControlBinding:
         if found.bound:
             self._store.put(
                 StoredCredential(
-                    request=CONTROL_REQUEST,
+                    request=self._request,
                     plugin="core",
-                    access="container_control",
+                    access=self._access,
                     target=self._canary,
                     backend=f"first_party:{self._verifier.name}",
                     bound_ts=int(self._clock.now().timestamp()),
@@ -83,15 +90,15 @@ class ControlBinding:
         return found
 
     def unbind(self, *, actor: str, why: str = "unbound by a person") -> bool:
-        removed = self._store.remove(CONTROL_REQUEST)
+        removed = self._store.remove(self._request)
         if removed:
             self._audit.record("access_unbound", actor=actor,
-                               detail={"request": CONTROL_REQUEST, "why": why})  # fmt: skip
+                               detail={"request": self._request, "why": why})  # fmt: skip
         return removed
 
     def reverify(self, *, actor: str = "system") -> ControlVerdict | None:
         """The bound credential's probes again; ``None`` if none is bound."""
-        stored = self._store.get(CONTROL_REQUEST)
+        stored = self._store.get(self._request)
         if stored is None:
             return None
         found = self._verify(stored.secret)
@@ -101,7 +108,7 @@ class ControlBinding:
         return found
 
     def credential(self) -> str | None:
-        stored = self._store.get(CONTROL_REQUEST)
+        stored = self._store.get(self._request)
         return stored.secret if stored is not None else None
 
     def _verify(self, secret: str) -> ControlVerdict:
@@ -125,7 +132,7 @@ class ControlBinding:
             actor=actor,
             status="ok" if found.bound else "error",
             detail={
-                "request": CONTROL_REQUEST,
+                "request": self._request,
                 "verifier": self._verifier.name,
                 "bound": found.bound,
                 "why": found.why,
@@ -137,4 +144,4 @@ class ControlBinding:
         )
 
 
-__all__ = ["CONTROL_REQUEST", "ControlBinding", "ControlVerdict"]
+__all__ = ["CONTROL_REQUEST", "RECORDS_PREFIX", "ControlBinding", "ControlVerdict"]

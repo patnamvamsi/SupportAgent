@@ -16,6 +16,7 @@ from pydantic import Field, field_validator, model_validator
 from supportagent.domain.kinds import ActionKind
 from supportagent.domain.knowledge import DocMeta
 from supportagent.domain.model.base import DomainModel
+from supportagent.domain.record_update import RecordChange
 from supportagent.domain.sop import (
     MAX_NOTE_CHARS,
     MAX_SOP_STEPS,
@@ -31,6 +32,20 @@ _ID = r"^[a-z][a-z0-9_]*$"
 _HYPOTHESIS = re.compile(_ID)
 
 
+class RecordMatter(DomainModel):
+    """ADR-0027: one column of one row, keyed by one id; every part reviewed."""
+
+    database: str
+    table: str
+    key: str
+    id: str
+    column: str
+    value: str
+
+    def change(self) -> RecordChange:
+        return RecordChange(self.database, self.table, self.key, self.id, self.column, self.value)
+
+
 class SopStepMatter(DomainModel):
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,40}$")
     kind: ActionKind
@@ -38,6 +53,8 @@ class SopStepMatter(DomainModel):
     #: ADR-0027: a recovery step's catalog service, and its extra verification.
     target: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{1,62}$")
     verify: str | None = None
+    #: ADR-0027: a ``record_update`` step's change, reviewed with the SOP.
+    record: RecordMatter | None = None
 
     @field_validator("kind", mode="before")
     @classmethod
@@ -72,6 +89,13 @@ class SopStepMatter(DomainModel):
             raise ValueError(f"step {self.id}: a recovery step names its target service")  # noqa: TRY003
         if not recovery and (self.target is not None or self.verify is not None):
             raise ValueError(f"step {self.id}: a note step has no target or verify")  # noqa: TRY003
+        is_record = self.kind is ActionKind.RECORD_UPDATE
+        if is_record != (self.record is not None):
+            raise ValueError(  # noqa: TRY003
+                f"step {self.id}: a record_update step, and only one, names its record"
+            )
+        if self.record is not None and (problems := self.record.change().problems()):
+            raise ValueError(f"step {self.id}: {problems[0]}")  # noqa: TRY003
         return self
 
 
@@ -101,7 +125,15 @@ class SopMatter(DomainModel):
         return Sop(
             when=tuple(self.when),
             steps=tuple(
-                SopStep(s.id, s.kind, redact(s.note), s.target, s.verify) for s in self.steps
+                SopStep(
+                    s.id,
+                    s.kind,
+                    redact(s.note),
+                    s.target,
+                    s.verify,
+                    s.record.change() if s.record is not None else None,
+                )
+                for s in self.steps
             ),
         )
 
@@ -142,4 +174,4 @@ class DocFrontMatter(DomainModel):
         )
 
 
-__all__ = ["DocFrontMatter", "SopMatter", "SopStepMatter"]
+__all__ = ["DocFrontMatter", "RecordMatter", "SopMatter", "SopStepMatter"]

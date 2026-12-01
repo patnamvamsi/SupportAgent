@@ -32,7 +32,7 @@ from typing import Protocol, Self
 
 import sqlalchemy as sa
 
-from supportagent.app.propose import recovery_step_spec
+from supportagent.app.propose import record_step_spec, recovery_step_spec
 from supportagent.domain.errors import DomainValidationError, ExternalServiceError
 from supportagent.domain.events import EventKind
 from supportagent.domain.ids import IdPrefix
@@ -43,11 +43,12 @@ from supportagent.domain.model.action import ActionSpec
 from supportagent.domain.model.catalog import CatalogView
 from supportagent.domain.model.event import Event
 from supportagent.domain.model.proposal import Proposal, Skipped
-from supportagent.domain.runbook_run import VERIFY_WITHIN_S, ContainerState, done
+from supportagent.domain.record_update import RecordChange, record_done
+from supportagent.domain.runbook_run import VERIFY_WITHIN_S, done
 from supportagent.domain.sop import VERIFY_ALERT_RESOLVED, VERIFY_CHECK_PREFIX, Sop, SopMatch
 from supportagent.domain.trace import TraceContext
 from supportagent.ports.clock import Clock
-from supportagent.ports.control import ContainerControl
+from supportagent.ports.control import ContainerControl, RecordControl
 from supportagent.ports.events import EventSink
 from supportagent.ports.idgen import IdGenerator
 
@@ -106,6 +107,7 @@ class RunbookSteps:
         tenant_id: str,
         probe: ProbeCheck | None = None,
         verify_within_s: int = VERIFY_WITHIN_S,
+        records: RecordControl | None = None,
     ) -> None:
         self._uow = uow
         self._gate = gate
@@ -118,6 +120,7 @@ class RunbookSteps:
         self._tenant = tenant_id
         self._probe = probe
         self._within = verify_within_s
+        self._records = records
 
     # --- starting ---------------------------------------------------------------
 
@@ -139,19 +142,15 @@ class RunbookSteps:
     def _propose(self, case_id: str, trace_id: str, match: SopMatch, artifact_id: str) -> int:
         trace = TraceContext(self._tenant, trace_id, f"runbook_{match.doc_id}_{match.step.id}")
         why = self._blocked(match)
-        state: ContainerState | None = None
-        container = ""
+        spec: ActionSpec | None = None
         if why is None:
-            entry = self._catalog.service(match.step.target or "")
-            container = entry.container if entry is not None and entry.container else ""
             try:
-                state = self._control.state(container) if self._control is not None else None
+                spec = self._dry_spec(match)
             except ExternalServiceError as exc:
-                why = f"couldn't read {container}: {str(exc)[:160]}"
-        if why is not None or state is None or self._gate is None:
+                why = f"couldn't read its state: {str(exc)[:160]}"
+        if why is not None or spec is None or self._gate is None:
             self._note(trace, case_id, match, "runbook_blocked", why or "no gate")
             return 0
-        spec = recovery_step_spec(match, container=container, state=state)
         spec = spec.model_copy(update={"payload": {**spec.payload, "rca_artifact": artifact_id}})
         try:
             proposal = self._gate.submit(case_id, spec, trace)
@@ -180,13 +179,33 @@ class RunbookSteps:
         )
         return 1
 
-    def _blocked(self, match: SopMatch) -> str | None:
-        """Why this step can't be proposed here, if it can't."""
+    def _dry_spec(self, match: SopMatch) -> ActionSpec:
+        """The step's proposal with its dry run, read now (``ExternalServiceError``: couldn't)."""
+        step = match.step
+        if step.kind is ActionKind.RECORD_UPDATE and step.record is not None:
+            if self._records is None:
+                raise ExternalServiceError("no record control is wired")  # noqa: TRY003
+            return record_step_spec(match, before=self._records.read(step.record))
+        entry = self._catalog.service(step.target or "")
+        container = entry.container if entry is not None and entry.container else ""
         if self._control is None:
-            return "no container control credential is bound (ADR-0027 §4)"
+            raise ExternalServiceError("no container control is wired")  # noqa: TRY003
+        return recovery_step_spec(match, container=container, state=self._control.state(container))
+
+    def _blocked(self, match: SopMatch) -> str | None:  # noqa: PLR0911 — each reason
+        """Why this step can't be proposed here, if it can't."""
         entry = self._catalog.service(match.step.target or "")
         if entry is None:
             return f"{match.step.target!r} isn't a catalog service"
+        record = match.step.record
+        if match.step.kind is ActionKind.RECORD_UPDATE:
+            if self._records is None or record is None:
+                return "no record control is wired (ADR-0027 §4)"
+            if record.database not in entry.databases:
+                return f"{entry.name!r} doesn't list database {record.database!r} in the catalog"
+            return None
+        if self._control is None:
+            return "no container control credential is bound (ADR-0027 §4)"
         if not entry.container:
             return f"the catalog names no container for {entry.name!r}"
         return None
@@ -231,13 +250,15 @@ class RunbookSteps:
             return 1
         return 0
 
-    def _verified(  # noqa: PLR0911 — each way a step's effect isn't shown yet
+    def _verified(
         self, row: sa.RowMapping, payload: Mapping[str, object], executed: int
     ) -> tuple[bool, str]:
         dry = payload.get("dry_run")
+        kind = ActionKind(str(row["action_kind"]))
+        if kind is ActionKind.RECORD_UPDATE and isinstance(dry, Mapping):
+            return self._record_verified(dry, payload, row, executed)
         if self._control is None or not isinstance(dry, Mapping):
             return False, "no container control to read the state with"
-        kind = ActionKind(str(row["action_kind"]))
         container = str(dry.get("container"))
         try:
             state = self._control.state(container)
@@ -245,11 +266,35 @@ class RunbookSteps:
             return False, f"couldn't read {container}: {str(exc)[:120]}"
         if not done(kind, dry, state):
             return False, f"{container} isn't {_EFFECT[kind]} yet"
+        return self._extra(payload, row, executed, f"{container} {_EFFECT[kind]}")
+
+    def _record_verified(
+        self,
+        dry: Mapping[str, object],
+        payload: Mapping[str, object],
+        row: sa.RowMapping,
+        executed: int,
+    ) -> tuple[bool, str]:
+        change = RecordChange.from_dict(dry.get("change"))
+        if self._records is None or change is None:
+            return False, "no record control to read the row with"
+        try:
+            now = self._records.read(change)
+        except ExternalServiceError as exc:
+            return False, f"couldn't read the row: {str(exc)[:120]}"
+        if not record_done(dry, now):
+            return False, f"{change.table}.{change.column} doesn't read back as {change.value!r}"
+        return self._extra(payload, row, executed, f"{change.table}.{change.column} updated")
+
+    def _extra(
+        self, payload: Mapping[str, object], row: sa.RowMapping, executed: int, effect: str
+    ) -> tuple[bool, str]:
+        """The step's own effect is shown: its ``verify`` too, when it names one."""
         verify = payload.get("verify")
         if verify == VERIFY_ALERT_RESOLVED:
             if not self._alert_resolved(str(row["trace_id"]), executed):
                 return False, "the case's alert hasn't resolved"
-            return True, f"{container} {_EFFECT[kind]}; the alert resolved"
+            return True, f"{effect}; the alert resolved"
         if isinstance(verify, str) and verify.startswith(VERIFY_CHECK_PREFIX):
             hypothesis = verify.removeprefix(VERIFY_CHECK_PREFIX)
             holds = self._probe(str(row["case_id"]), hypothesis) if self._probe else None
@@ -257,8 +302,8 @@ class RunbookSteps:
                 return False, f"couldn't run the {hypothesis} check"
             if holds:
                 return False, f"the {hypothesis} check still holds"
-            return True, f"{container} {_EFFECT[kind]}; {hypothesis} no longer holds"
-        return True, f"{container} {_EFFECT[kind]}"
+            return True, f"{effect}; {hypothesis} no longer holds"
+        return True, effect
 
     def _alert_resolved(self, trace_id: str, since_ts: int) -> bool:
         found = self._uow.connection.execute(
