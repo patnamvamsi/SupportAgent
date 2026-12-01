@@ -2,7 +2,7 @@
 
 - **Status:** accepted (2026-12-01), with the maintainer's answers to the open questions (below)
 - **Date:** 2026-11-30
-- **Code PR:** WP-217 #223, #224, #225; WP-218 part 1 (containers, two-person rule)
+- **Code PR:** WP-217 #223, #224, #225; WP-218 #226 (containers, two-person rule) and part 2 (`record_update`); WP-208 #227
 - **Spec sections changed (when accepted):** ARCHITECTURE.md §6.2 (new action kinds and their properties), §12.2 (the kind enum), §8.3 (recovery steps on the outcome), §20; tech-spec 03 (runbook versions)
 - **Builds on:** ADR-0014 (SOPs propose; auto mode is a conditioned grant), ADR-0019 (a credential bound only once proven), ADR-0022 §6 (the go-ahead: steps run on approval or an approved conditioned grant), ADR-0024 (a person records a ticketless case's outcome)
 

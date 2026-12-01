@@ -18,7 +18,8 @@ executed, and its body text never becomes a payload:
   and in the RCA artifact.
 
 ADR-0027 adds **recovery steps**: ``service_restart``, ``service_stop`` and
-``service_start`` on a named catalog service (``target``). They run one at a
+``service_start`` on a named catalog service (``target``), and ``record_update``
+of one reviewed column of one row (``record``). They run one at a
 time: the next is proposed only after the one before ran and was verified
 (``domain.runbook_run``). A step may name an extra ``verify``: the case's alert
 resolving, or a pack check (``check:<hypothesis>``) no longer holding.
@@ -32,6 +33,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from supportagent.domain.kinds import ActionKind
+from supportagent.domain.record_update import RecordChange
 
 #: Kinds an SOP step may propose: internal notes with a fixed payload
 #: contract, each with a revert declared in ``domain.auto.REVERTS``. Field
@@ -39,7 +41,12 @@ from supportagent.domain.kinds import ActionKind
 SOP_KINDS: frozenset[ActionKind] = frozenset({ActionKind.WORK_NOTE, ActionKind.ENRICH_PAGE})
 #: ADR-0027: recovery kinds a runbook step may propose, each on a catalog service.
 RECOVERY_SOP_KINDS: frozenset[ActionKind] = frozenset(
-    {ActionKind.SERVICE_RESTART, ActionKind.SERVICE_STOP, ActionKind.SERVICE_START}
+    {
+        ActionKind.SERVICE_RESTART,
+        ActionKind.SERVICE_STOP,
+        ActionKind.SERVICE_START,
+        ActionKind.RECORD_UPDATE,
+    }
 )
 #: A recovery step's extra verification, after the kind's own state check.
 VERIFY_ALERT_RESOLVED = "alert_resolved"
@@ -58,6 +65,8 @@ class SopStep:
     target: str | None = None
     #: ADR-0027: ``alert_resolved`` or ``check:<hypothesis>`` (``None``: the state check only).
     verify: str | None = None
+    #: ADR-0027: a ``record_update`` step's reviewed change.
+    record: RecordChange | None = None
 
     @property
     def recovery(self) -> bool:
@@ -66,7 +75,10 @@ class SopStep:
     def body(self) -> list[str]:
         """What the digest covers: a note step's three fields, a recovery step's five."""
         base = [self.id, self.kind.value, self.note]
-        return base if not self.recovery else [*base, self.target or "", self.verify or ""]
+        if not self.recovery:
+            return base
+        full = [*base, self.target or "", self.verify or ""]
+        return full if self.record is None else [*full, json.dumps(self.record.as_dict())]
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +129,7 @@ class SopMatch:
             "note": self.step.note,
             **(
                 {"target": self.step.target, "verify": self.step.verify}
+                | ({"record": self.step.record.as_dict()} if self.step.record else {})
                 if self.step.recovery
                 else {}
             ),

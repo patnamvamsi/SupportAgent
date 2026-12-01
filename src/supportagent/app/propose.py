@@ -22,6 +22,7 @@ from supportagent.domain.kinds import ActionKind
 from supportagent.domain.model.action import ActionSpec, TargetRef
 from supportagent.domain.model.case import Case
 from supportagent.domain.model.catalog import CatalogView
+from supportagent.domain.record_update import record_dry_run
 from supportagent.domain.routing import Route
 from supportagent.domain.runbook_run import OPERATIONS, REVERT_OF, ContainerState, dry_run
 from supportagent.domain.scopes import is_service_scoped, record_scope, service_scope
@@ -193,6 +194,38 @@ def recovery_step_spec(match: SopMatch, *, container: str, state: ContainerState
             "text": text,
         },
     )
+
+
+def record_step_spec(match: SopMatch, *, before: str | None) -> ActionSpec:
+    """ADR-0027: a ``record_update`` step as a proposal, with the row's value now."""
+    step = match.step
+    change = step.record
+    if change is None:
+        raise DomainValidationError(f"step {step.id} names no record")  # noqa: TRY003
+    text = (
+        f"Recovery step for {match.hypothesis}: {match.title}, step {step.id}: set "
+        f"{change.table}.{change.column} of {change.key} = {change.row_id} in {change.database} "
+        f"from {before!r} to {change.value!r}. {step.note}"
+    )
+    return ActionSpec(
+        kind=step.kind,
+        target=TargetRef(service=step.target or "", system="records",
+                         ref=f"{change.scope}:{change.row_id}"),
+        scope=sop_scope(match),
+        payload={
+            "template_id": _RECOVERY_STEP_TEMPLATE_ID,
+            "sop_doc": match.doc_id,
+            "sop_hash": match.content_hash,
+            "sop_step": step.id,
+            "hypothesis": match.hypothesis,
+            "target_service": step.target or "",
+            "verify": step.verify,
+            "dry_run": record_dry_run(change, before),
+            # The revert is the value it had: a new proposal two people approve.
+            "revert": "record_update" if before is not None else None,
+            "text": text,
+        },
+    )  # fmt: skip
 
 
 def rca_page_spec(  # noqa: PLR0913 — the case coordinates and the RCA's allowlisted fields
