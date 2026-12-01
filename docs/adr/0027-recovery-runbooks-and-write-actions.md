@@ -73,6 +73,7 @@ The gate, INV-01, the outbox and the hash check stay as they are. Each step is o
 2. **Risk levels.** `service_stop` needs two approvers, like `record_update`. Restart and start need one.
 3. **The recurrence threshold.** N = 3, and drills don't count toward it.
 4. **Suggested steps.** The agent pre-fills the steps it observed, and a person confirms each one by submitting it.
+5. **Alerts only (implementation note, 2026-12-01).** A deployment with no ticket connector can run `mode: assisted`. Its triage is recorded as in shadow, since there is no ticket to act on, and the only proposals are RCA's recovery runbook steps. Comms plans are refused, and the executor's ticket sink refuses every write. The proving ground sends alerts only, so this is what §7 of ADR-0022 needs.
 
 ## Consequences
 

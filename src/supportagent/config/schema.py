@@ -850,8 +850,8 @@ class AppConfig(DomainModel):
     tenant: Tenant
     mode: Literal["shadow", "assisted", "standard"]
     database: Database
-    #: The ticket connector. ADR-0022: optional in shadow mode, where a system
-    #: with no ticket source sends its alerts by webhook instead.
+    #: The ticket connector. ADR-0022: optional, where a system with no ticket
+    #: source sends its alerts by webhook instead (assisted: runbook steps only).
     servicenow: ServiceNow | None = None
     identity: Identity
     llm: LLM
@@ -897,12 +897,13 @@ class AppConfig(DomainModel):
 
     @model_validator(mode="after")
     def _intake(self) -> AppConfig:
+        """ADR-0022/0027: with no ticket connector, alerts arrive by webhook.
+
+        Such a deployment can run assisted: it then acts only through approved
+        recovery runbook steps (ADR-0027), since there is no ticket to write to.
+        """
         if self.servicenow is not None:
             return self
-        if self.mode != "shadow":
-            raise ValueError(  # noqa: TRY003
-                f"mode '{self.mode}' acts on tickets: configure a ticket connector (servicenow)"
-            )
         if not self.webhooks:
             raise ValueError(  # noqa: TRY003
                 "nothing to triage: configure servicenow or at least one webhook source"

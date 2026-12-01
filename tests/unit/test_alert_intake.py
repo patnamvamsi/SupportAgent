@@ -300,14 +300,53 @@ def _alerts_only(**update: object) -> dict[str, Any]:
 
 
 def test_an_alerts_only_deployment_needs_no_ticket_connector() -> None:
-    """ADR-0022: a system with no ticket source is triaged from its alerts, in shadow only."""
+    """ADR-0022: a system with no ticket source is triaged from its alerts."""
     from supportagent.config.schema import AppConfig  # noqa: PLC0415
 
     assert AppConfig.model_validate(_alerts_only()).servicenow is None
-    with pytest.raises(ValueError, match="configure a ticket connector"):
-        AppConfig.model_validate(_alerts_only(mode="assisted"))
+    assert AppConfig.model_validate(_alerts_only(mode="assisted")).servicenow is None
     with pytest.raises(ValueError, match="nothing to triage"):
         AppConfig.model_validate(_alerts_only(webhooks=[]))
+
+
+def test_an_alerts_only_deployment_acts_only_through_runbook_steps(
+    db: Any, master_key: bytes, tmp_path: Any
+) -> None:
+    """ADR-0027: assisted with no ticket connector records triage as shadow does, and
+    runs only approved runbook steps: no ticket sync, no comms cadence, no ticket write."""
+    from supportagent.adapters.fakes.llm import FakeLLMProvider  # noqa: PLC0415
+    from supportagent.bootstrap import (  # noqa: PLC0415
+        NoTicketSink,
+        build_ticket_sink,
+        build_worker,
+        connector_manifest,
+        require_connector_supports_mode,
+    )
+    from supportagent.config.schema import AppConfig  # noqa: PLC0415
+    from supportagent.domain.errors import ConfigError, ExternalServiceError  # noqa: PLC0415
+    from supportagent.ports.tickets import RecordType  # noqa: PLC0415
+
+    catalog = tmp_path / "catalog.yaml"
+    catalog.write_text("version: '1'\nservices:\n- name: feed\n  container: proj-feed-1\n")
+    paths = {**_alerts_only()["paths"], "catalog": str(catalog)}
+    config = AppConfig.model_validate(_alerts_only(mode="assisted", paths=paths))
+    # Building assisted triage would need the ticket connector (and raise): the
+    # runner records triage as in shadow, so nothing it decides reaches a ticket.
+    worker = build_worker(config, engine=db, master_key=master_key, llm_provider=FakeLLMProvider())
+    names = {j.name for j in worker.jobs}
+    assert {"runbook.advance", "outbox.execute", "webhooks.drain"} <= names
+    assert "comms.cadence" not in names
+    assert not any(n.startswith("sync.poll") for n in names)
+
+    sink = build_ticket_sink(config, clock=None)  # type: ignore[arg-type]
+    assert isinstance(sink, NoTicketSink)
+    with pytest.raises(ExternalServiceError, match="no ticket connector"):
+        sink.find_marker(RecordType("incident"), "INC1", "[sa:k]")
+
+    default = {"id": "generic", "actions": ["work_note"], "rca": "none", "comms": "status"}
+    commsy = AppConfig.model_validate(_alerts_only(mode="assisted", default=default))
+    with pytest.raises(ConfigError, match="customer_notes"):
+        require_connector_supports_mode(commsy, connector_manifest(commsy))
 
 
 def test_the_doctor_of_an_alerts_only_deployment(tmp_path: Any) -> None:
