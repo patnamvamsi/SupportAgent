@@ -36,8 +36,8 @@ def _proxy(*, allow_all: bool = False, token: str = SECRET) -> httpx.MockTranspo
     """The scoped proxy (docker/control/haproxy.cfg), or one that lets everything through."""
     listed = "|".join(sorted(LISTED))
     rules = [
-        ("GET", re.compile(rf"^/v[0-9.]+/containers/({listed})/json$")),
-        ("POST", re.compile(rf"^/v[0-9.]+/containers/({listed})/(restart|stop|start)$")),
+        ("GET", re.compile(rf"^(/v[0-9.]+)?/containers/({listed})/json$")),
+        ("POST", re.compile(rf"^(/v[0-9.]+)?/containers/({listed})/(restart|stop|start)$")),
     ]
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -48,7 +48,8 @@ def _proxy(*, allow_all: bool = False, token: str = SECRET) -> httpx.MockTranspo
         if not allow_all and not any(m == request.method and r.match(path) for m, r in rules):
             return httpx.Response(403)
         # Docker behind it: a container it doesn't know is a 404.
-        name = path.split("/")[3] if path.count("/") >= 3 else ""
+        rest = path.split("/containers/", 1)[1] if "/containers/" in path else ""
+        name = rest.split("/")[0].split("?")[0]
         if "/containers/" in path and name not in LISTED and name != "create":
             return httpx.Response(404)
         if path.endswith("/json") and "/containers/" in path:

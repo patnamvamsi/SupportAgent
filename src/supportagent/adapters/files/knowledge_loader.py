@@ -29,7 +29,12 @@ def load_markdown_source(root: Path, *, space: str, redact: Callable[[str], str]
         raise ConfigError(f"knowledge source {space!r}: {root} is not a directory")  # noqa: TRY003
     chunks: list[DocChunk] = []
     for path in sorted(root.rglob("*.md")):
-        raw = path.read_text(encoding="utf-8")
+        if any(part.startswith(".") for part in path.relative_to(root).parts):
+            continue  # hidden: editor and OS files (macOS ``._*``), never docs
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError as exc:
+            raise ConfigError(f"knowledge source {space!r}: {path} is not UTF-8 text") from exc  # noqa: TRY003
         front, body = split_front_matter(raw, path)
         rel = path.relative_to(root).as_posix()
         if "title" not in front:

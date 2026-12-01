@@ -36,8 +36,9 @@ from supportagent.domain.errors import ExternalServiceError
 from supportagent.domain.runbook_run import ContainerState
 from supportagent.ports.control import Operation
 
-#: Docker's API version the proxy passes through (any recent engine serves it).
-API = "/v1.43"
+#: No API version in the path: the engine serves its own. A pinned version breaks
+#: when engines drop it (Docker 29's minimum is 1.44); only ``State`` is read.
+API = ""
 _REFUSED = 403
 _NOT_FOUND = 404
 _STARTED = (204, 304)  # done, or already in that state

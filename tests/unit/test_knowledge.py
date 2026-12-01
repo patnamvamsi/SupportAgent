@@ -100,6 +100,19 @@ def test_doc_chunk_redacted_at_ingest(tmp_path: Path) -> None:
         load_markdown_source(tmp_path, space="wiki", redact=_redact)
 
 
+def test_hidden_files_skipped_and_binary_docs_named(tmp_path: Path) -> None:
+    """A copy from macOS leaves ``._<name>.md`` resource forks: never docs, never a crash."""
+    (tmp_path / "sop.md").write_text("---\ntitle: Feed recovery\n---\n# Steps\nRestart.\n")
+    (tmp_path / "._sop.md").write_bytes(b"\x00\x05\x16\x07\xa3 Mac OS X")
+    (tmp_path / ".drafts").mkdir()
+    (tmp_path / ".drafts" / "wip.md").write_text("# Not reviewed\n")
+    chunks = load_markdown_source(tmp_path, space="ops", redact=_redact)
+    assert [c.id for c in chunks] == ["ops:sop.md#0"]
+    (tmp_path / "latin1.md").write_bytes(b"# Caf\xe9\n")
+    with pytest.raises(ConfigError, match=r"latin1\.md is not UTF-8"):
+        load_markdown_source(tmp_path, space="ops", redact=_redact)
+
+
 def test_long_sections_split_and_headingless_docs_titled(tmp_path: Path) -> None:
     body = "\n\n".join(f"Paragraph {i} " + "word " * 60 for i in range(8))
     chunks = chunk_document(_meta(), f"# Big\n{body}", redact=_redact)
