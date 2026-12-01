@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from datetime import datetime
 from types import TracebackType
 from typing import Protocol, Self
@@ -59,6 +60,8 @@ class _UoW(Protocol):
 
     def commit(self) -> None: ...
 
+    def reading(self) -> AbstractContextManager[sa.Connection]: ...
+
     def __enter__(self) -> Self: ...
 
     def __exit__(
@@ -90,6 +93,11 @@ _OPEN = (
     "WHERE rs.tenant_id = :t AND rs.status = 'proposed' ORDER BY rs.created_ts, rs.id"
 )
 _ENDED = ("rejected", "expired", "superseded")
+
+
+def _executed(row: sa.RowMapping) -> bool:
+    """The step's outbox row ran (its effect is there to verify)."""
+    return row["outbox_status"] == "done" and row["done_at_ts"] is not None
 
 
 class RunbookSteps:
@@ -213,24 +221,35 @@ class RunbookSteps:
     # --- following ----------------------------------------------------------------
 
     def advance(self) -> int:
-        """Follow every proposed step once; returns how many changed state."""
+        """Follow every proposed step once; returns how many changed state.
+
+        The verifications (the proxy, the database, a pack probe with its own unit
+        of work) run before the write transaction opens: on SQLite a probe written
+        from inside it would wait on its lock.
+        """
+        with self._uow.reading() as conn:
+            rows = list(conn.execute(sa.text(_OPEN), {"t": self._tenant}).mappings())
+        checks = {
+            str(row["id"]): self._verified(
+                row, json.loads(row["payload_json"]), int(row["done_at_ts"])
+            )
+            for row in rows
+            if _executed(row)
+        }
         changed = 0
         with self._uow:
-            rows = list(
-                self._uow.connection.execute(sa.text(_OPEN), {"t": self._tenant}).mappings()
-            )
             for row in rows:
-                changed += self._follow(row)
+                changed += self._follow(row, checks.get(str(row["id"])))
             self._uow.commit()
         return changed
 
-    def _follow(self, row: sa.RowMapping) -> int:
+    def _follow(self, row: sa.RowMapping, check: tuple[bool, str] | None) -> int:
         now = self._clock.now()
         if row["proposal_status"] in _ENDED:
             return self._end(row, "stopped", f"its proposal was {row['proposal_status']}")
         if row["outbox_status"] == "failed":
             return self._end(row, "failed", str(row["last_error"] or "the step failed")[:300])
-        if row["outbox_status"] != "done" or row["done_at_ts"] is None:
+        if not _executed(row) or check is None:
             return 0
         executed = int(row["done_at_ts"])
         if row["executed_ts"] is None:
@@ -239,7 +258,7 @@ class RunbookSteps:
                 {"e": executed, "id": row["id"]},
             )
         payload = json.loads(row["payload_json"])
-        held, why = self._verified(row, payload, executed)
+        held, why = check
         if held:
             self._end(row, "verified", why)
             self._next(row, payload)
@@ -306,13 +325,14 @@ class RunbookSteps:
         return True, effect
 
     def _alert_resolved(self, trace_id: str, since_ts: int) -> bool:
-        found = self._uow.connection.execute(
-            sa.text(
-                "SELECT 1 FROM events WHERE tenant_id = :t AND trace_id = :tr "
-                "AND span_id LIKE 'alert_resolved_%' AND ts_ms >= :since LIMIT 1"
-            ),
-            {"t": self._tenant, "tr": trace_id, "since": since_ts * 1000},
-        ).first()
+        with self._uow.reading() as conn:
+            found = conn.execute(
+                sa.text(
+                    "SELECT 1 FROM events WHERE tenant_id = :t AND trace_id = :tr "
+                    "AND span_id LIKE 'alert_resolved_%' AND ts_ms >= :since LIMIT 1"
+                ),
+                {"t": self._tenant, "tr": trace_id, "since": since_ts * 1000},
+            ).first()
         return found is not None
 
     def _next(self, row: sa.RowMapping, payload: Mapping[str, object]) -> None:

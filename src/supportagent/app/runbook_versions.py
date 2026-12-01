@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Protocol, Self
@@ -54,6 +55,8 @@ class _UoW(Protocol):
     def connection(self) -> sa.Connection: ...
 
     def commit(self) -> None: ...
+
+    def reading(self) -> AbstractContextManager[sa.Connection]: ...
 
     def __enter__(self) -> Self: ...
 
@@ -259,8 +262,9 @@ class RunbookVersions:
     # --- reading ------------------------------------------------------------------
 
     def versions(self) -> list[VersionView]:
-        with self._uow:
-            rows = self._uow.connection.execute(
+        # A read: RCA and the runbook runner ask while their own unit of work writes.
+        with self._uow.reading() as conn:
+            rows = conn.execute(
                 sa.text(f"{_SELECT} WHERE tenant_id = :t ORDER BY artifact, ts DESC, id DESC"),
                 {"t": self._tenant},
             ).mappings()

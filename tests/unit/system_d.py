@@ -5,6 +5,10 @@ Onboarding measures it and the detector evaluator queries it through the real
 ``HttpSignalHistory``, so the run in CI reads a deployment the way an instance does.
 Only the queries SupportAgent sends are understood; any other is a test failure, so a
 change in what is queried shows up here instead of passing against a guess.
+
+Its containers sit behind a control proxy (``docker/control``'s rules: the listed
+containers and the canary, by name, for one user and token; everything else is 403),
+so a runbook step reaches it the way it reaches a real host (ADR-0027).
 """
 
 from __future__ import annotations
@@ -13,7 +17,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
@@ -23,6 +27,14 @@ import yaml
 
 ROOT = Path("evals/live/system-d")
 _NS = 1_000_000_000
+#: The control proxy's host, and the Compose project's container names.
+PROXY = "sa-control"
+CANARY = "sa-control-canary"
+_PROXY_PATH = re.compile(r"^(?:/v[0-9.]+)?/containers/([^/]+)/(json|start|stop|restart)$")
+
+
+def container(service: str) -> str:
+    return f"readings-{service}-1"
 
 
 @dataclass(slots=True)
@@ -59,6 +71,11 @@ class SystemD:
             for h in self.spec.get("history", [])
         ]
         self.asked: list[str] = []
+        #: The proxy: its token, the containers it lists, and what it was asked to do.
+        self.proxy_token = "control-token-" + "0" * 16
+        self.listed: frozenset[str] = frozenset()
+        self.acted: list[tuple[str, str]] = []
+        self._started: dict[str, int] = {}
 
     # --- what happens ------------------------------------------------------------------
 
@@ -72,6 +89,18 @@ class SystemD:
                 down=frozenset(spec.get("down") or ()),
             )
         )
+
+    def start_container(self, service: str) -> None:
+        """The service's container starts: whatever took it down no longer does."""
+        now = self._ts()
+        for o in self._active(now):
+            if service in o.down and o.end is None:
+                # History stays as it was; from now on the rest of it still holds.
+                o.end = now
+                self._overrides.append(
+                    _Override(now, None, dict(o.logs), dict(o.topics), o.down - {service})
+                )
+        self._started[service] = now
 
     def stop(self) -> None:
         """Every running scenario recovers now."""
@@ -133,6 +162,8 @@ class SystemD:
         return httpx.MockTransport(self._handle)
 
     def _handle(self, request: httpx.Request) -> httpx.Response:
+        if request.url.host == PROXY:
+            return self._proxy(request)
         params = {k: v[0] for k, v in parse_qs(request.url.query.decode()).items()}
         query = params["query"]
         self.asked.append(query)
@@ -142,11 +173,54 @@ class SystemD:
             start, end = int(params["start"]), int(params["end"])
             if loki:
                 start, end = start // _NS, end // _NS
+            if loki and "step" not in params:  # a log query (logs.search): the lines
+                streams = self._log_lines(query, start, end, int(params.get("limit", 100)))
+                return _ok({"resultType": "streams", "result": streams})
             result = self._range(query, start, end, int(params["step"]), loki=loki)
             return _ok({"resultType": "matrix", "result": result})
         if path.endswith("/query"):
             return _ok({"resultType": "vector", "result": self._instant(query)})
         raise AssertionError(f"System D serves no {path}")  # noqa: TRY003
+
+    def _log_lines(self, query: str, start: int, end: int, limit: int) -> list[Any]:
+        """``{service="x"}`` (with any line filters): the service's lines, newest first.
+        System D's lines carry no errors, so a filtered query finds none."""
+        m = re.match(r'\{service="([^"]+)"\}', query)
+        if m is None:
+            raise AssertionError(f"System D can't answer the log query {query!r}")  # noqa: TRY003
+        service = m.group(1)
+        if "|" in query[m.end() :]:
+            return []
+        values = [
+            [str(t * _NS), f"{service}: processed a batch"]
+            for t in range(end - end % self.step_s, start - 1, -self.step_s)
+            if (self.lines(service, t) or 0) > 0
+        ][:limit]
+        return [{"stream": {"service": service}, "values": values}] if values else []
+
+    def _proxy(self, request: httpx.Request) -> httpx.Response:
+        if (
+            request.headers.get("authorization")
+            != httpx.BasicAuth("supportagent", self.proxy_token)._auth_header
+        ):
+            return httpx.Response(401)
+        m = _PROXY_PATH.fullmatch(request.url.path)
+        name, verb = (m.group(1), m.group(2)) if m else ("", "")
+        if name not in self.listed | {CANARY} or (verb == "json") != (request.method == "GET"):
+            return httpx.Response(403)
+        service = next((s for s in self.spec["services"] if container(s) == name), None)
+        now = self._ts()
+        if verb == "json":
+            running = service is None or self.running(service, now)
+            started = self._started.get(service or "", 0)
+            stamp = datetime.fromtimestamp(started, UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+            return httpx.Response(200, json={"State": {"Running": running, "StartedAt": stamp}})
+        self.acted.append((name, verb))
+        if service is not None and verb in ("start", "restart"):
+            self.start_container(service)
+        elif service is not None:
+            self._overrides.append(_Override(start=now, end=None, down=frozenset({service})))
+        return httpx.Response(204)
 
     def _range(self, query: str, start: int, end: int, step: int, *, loki: bool) -> list[Any]:
         points = range(start, end + 1, step)
@@ -178,6 +252,13 @@ class SystemD:
             return [_series({})] if self.spec.get("host") else []
         if query == "changes(node_boot_time_seconds[30m]) > 0":
             return []
+        if query == "min(time() - node_boot_time_seconds)":
+            return [_value({}, 30 * 86400)] if self.spec.get("host") else []  # up a month
+        if m := re.fullmatch(
+            r'max\(changes\(container_start_time_seconds\{service="([^"]+)"\}\[30m\]\)\)', query
+        ):
+            started = self._started.get(m.group(1))
+            return [_value({}, 1 if started is not None and now - started < 1800 else 0)]
         if m := re.fullmatch(
             r'time\(\) - max_over_time\(container_last_seen\{service="([^"]+)"\}\[(\d+)([hd])\]\)'
             r" > 120",
@@ -189,6 +270,16 @@ class SystemD:
                 (t for t in range(now, now - span - 1, -60) if self.running(service, t)), None
             )
             return [_series({"service": service})] if seen is not None and now - seen > 120 else []
+        if m := re.fullmatch(
+            r'max\(time\(\) - max_over_time\(container_last_seen\{service="([^"]+)"\}\[1d\]\)\)',
+            query,
+        ):
+            # Seconds since the container was last seen (cAdvisor scrapes every 15 s).
+            service = m.group(1)
+            seen = next(
+                (t for t in range(now, now - 86400 - 1, -60) if self.running(service, t)), None
+            )
+            return [] if seen is None else [_value({}, now - seen + 15)]
         if re.fullmatch(
             r'changes\(container_start_time_seconds\{service="[^"]+"\}\[30m\]\) >= 3', query
         ):
@@ -212,8 +303,12 @@ def _series(labels: dict[str, str]) -> dict[str, Any]:
     return {"metric": labels, "value": [0, "1"]}
 
 
+def _value(labels: dict[str, str], value: float) -> dict[str, Any]:
+    return {"metric": labels, "value": [0, str(value)]}
+
+
 def _ok(data: dict[str, Any]) -> httpx.Response:
     return httpx.Response(200, content=json.dumps({"status": "success", "data": data}))
 
 
-__all__ = ["ROOT", "SystemD"]
+__all__ = ["CANARY", "PROXY", "ROOT", "SystemD", "container"]
