@@ -180,6 +180,22 @@ class AdminQueries:
             raise NotFound(f"proposal not found: {proposal_id!r}")  # noqa: TRY003
         return _proposal(row)
 
+    def signatures(self, proposal_id: str) -> list[str]:
+        """ADR-0027: who signed a two-person proposal so far, in order."""
+        with self._uow:
+            return [
+                str(r[0])
+                for r in self._uow.connection.execute(
+                    sa.text(
+                        "SELECT u.email FROM approval_signatures s "
+                        "JOIN users u ON u.id = s.approver_id "
+                        "WHERE s.proposal_id = :id AND s.tenant_id = :tenant "
+                        "ORDER BY s.signed_ts, s.id"
+                    ),
+                    {"id": proposal_id, "tenant": self._tenant},
+                )
+            ]
+
     def case(self, case_id: str) -> CaseView:
         with self._uow:
             conn = self._uow.connection

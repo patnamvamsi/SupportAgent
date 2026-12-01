@@ -231,12 +231,12 @@ def test_an_edited_sop_stops_the_runbook(world: World) -> None:
     assert world.pending() == [], "a person approved the old text, not the new one"
 
 
-def test_a_step_with_no_container_or_two_approvers_is_not_proposed(world: World) -> None:
+def test_a_step_with_no_container_is_not_proposed(world: World) -> None:
     unmapped = _sop({"id": "ledger", "kind": "service_restart", "note": "x", "target": "ledger"})
-    stop = _sop({"id": "stop", "kind": "service_stop", "note": "x", "target": "consumer"})
     assert world.runbooks.start(CASE, TRACE, _matches(unmapped), "rca_1") == 0
-    assert world.runbooks.start(CASE, TRACE, _matches(stop), "rca_1") == 0
     assert world.pending() == []
+    stop = _sop({"id": "stop", "kind": "service_stop", "note": "x", "target": "consumer"})
+    assert world.runbooks.start(CASE, TRACE, _matches(stop), "rca_1") == 1, "two people decide it"
 
 
 def test_system_kinds_are_never_grant_approved() -> None:

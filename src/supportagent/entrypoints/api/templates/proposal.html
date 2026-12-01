@@ -27,6 +27,10 @@
 <h2>Exact payload (approved bytes)</h2>
 <pre id="payload-raw">{{ p.payload_json }}</pre>
 
+{% if two_person %}
+<h2>Two approvers</h2>
+<p id="signatures">This kind needs two different people (ADR-0027).{% if signatures %} Approved so far by {{ signatures | join(", ") }}; {{ "a second person must approve it." if signatures | length == 1 else "done." }}{% else %} Nobody has approved it yet.{% endif %}</p>
+{% endif %}
 {% if can_decide %}
 <h2>Decision</h2>
 <form method="post" action="/ui/proposals/{{ p.id }}/approve">

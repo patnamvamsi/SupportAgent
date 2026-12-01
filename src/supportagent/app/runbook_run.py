@@ -36,7 +36,7 @@ from supportagent.app.propose import recovery_step_spec
 from supportagent.domain.errors import DomainValidationError, ExternalServiceError
 from supportagent.domain.events import EventKind
 from supportagent.domain.ids import IdPrefix
-from supportagent.domain.kinds import TWO_PERSON_KINDS, ActionKind
+from supportagent.domain.kinds import ActionKind
 from supportagent.domain.knowledge import DocMeta
 from supportagent.domain.lifecycle import CaseEvent, CaseStatus, next_status
 from supportagent.domain.model.action import ActionSpec
@@ -182,8 +182,6 @@ class RunbookSteps:
 
     def _blocked(self, match: SopMatch) -> str | None:
         """Why this step can't be proposed here, if it can't."""
-        if match.step.kind in TWO_PERSON_KINDS:
-            return "it needs two approvers, and the two-person rule isn't enforced yet (WP-218)"
         if self._control is None:
             return "no container control credential is bound (ADR-0027 §4)"
         entry = self._catalog.service(match.step.target or "")

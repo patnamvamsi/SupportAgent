@@ -590,6 +590,19 @@ versions = sa.Table(
     ),
 )
 
+# 0029 (WP-218, ADR-0027): one signature per person per proposal (two-person kinds).
+approval_signatures = sa.Table(
+    "approval_signatures",
+    metadata,
+    sa.Column("id", sa.Text, primary_key=True),
+    sa.Column("tenant_id", sa.Text, nullable=False),
+    sa.Column("proposal_id", sa.Text, sa.ForeignKey("proposals.id"), nullable=False),
+    sa.Column("approver_id", sa.Text, sa.ForeignKey("users.id"), nullable=False),
+    sa.Column("payload_hash", sa.Text, nullable=False),
+    sa.Column("signed_ts", sa.BigInteger, nullable=False),
+    sa.UniqueConstraint("proposal_id", "approver_id", name="uq_approval_signatures_person"),
+)
+
 # 0010 (WP-109): the three feedback moments (ARCH §8.3).
 feedback = sa.Table(
     "feedback",

@@ -37,6 +37,10 @@ class BindOutcome:
     probes: tuple[ProbeResult, ...]
 
 
+#: ADR-0027 §4: vault keys of write credentials, which ControlBinding owns.
+CONTROL_PREFIX = "control:"
+
+
 class AccessBinding:
     def __init__(  # noqa: PLR0913 — the review, the vault, the verifiers and the contracts
         self,
@@ -108,6 +112,8 @@ class AccessBinding:
         outcomes: list[BindOutcome] = []
         bound = {r.id: r for r in self._review.requests(include_gone=True) if r.status == "bound"}
         for cred in self._store.all():
+            if cred.request.startswith(CONTROL_PREFIX):
+                continue  # a write credential: ControlBinding re-verifies it (ADR-0027)
             req = bound.get(cred.request)
             if req is None or not req.present:
                 self._store.remove(cred.request)

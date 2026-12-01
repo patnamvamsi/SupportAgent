@@ -60,7 +60,7 @@ class _UoW(Protocol):
 class _Gate(Protocol):
     def approve(
         self, proposal_id: str, approver_id: str, *, seen_hash: str, reason: str | None = None
-    ) -> str: ...
+    ) -> str | None: ...
 
     def reject(
         self, proposal_id: str, approver_id: str, *, seen_hash: str, reason: str | None = None
@@ -83,7 +83,8 @@ class _Writer(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class Approved:
-    approval_id: str
+    #: ``None`` when a two-person proposal has its first signature only (ADR-0027).
+    approval_id: str | None
     #: ``None`` for a comms plan: approving it authorizes later sends, it sends nothing.
     outbox_id: str | None
 
@@ -130,6 +131,9 @@ class ApprovalService:
             approval_id = self._gate.approve(
                 proposal_id, approver_id, seen_hash=seen_hash, reason=reason
             )
+            if approval_id is None:  # ADR-0027: the first of two people signed
+                self._uow.commit()
+                return Approved(approval_id=None, outbox_id=None)
             self._record(proposal_id, approver_id, "approved", reason)
             if spec.kind is ActionKind.COMMS_PLAN:
                 # ARCH §6.3: the approval *is* the plan's authorization; each

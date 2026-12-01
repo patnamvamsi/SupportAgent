@@ -51,7 +51,8 @@ def approve_plan(
         reason=body.reason,
         grants=user.grants,
     )
-    return {"plan_id": plan_id, "approval_id": done.approval_id, "status": "approved"}
+    # A comms plan is never a two-person kind: its approval always completes.
+    return {"plan_id": plan_id, "approval_id": done.approval_id or "", "status": "approved"}
 
 
 @router.post("/{plan_id}/revoke")

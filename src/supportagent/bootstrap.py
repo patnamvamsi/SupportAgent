@@ -44,6 +44,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.types import ASGIApp
 
 from supportagent.adapters.cel.check import CelCheckCompiler
+from supportagent.adapters.control.docker_proxy import CAN as CONTROL_CAN
+from supportagent.adapters.control.docker_proxy import CANNOT as CONTROL_CANNOT
+from supportagent.adapters.control.docker_proxy import DockerProxyControl, DockerProxyVerifier
 from supportagent.adapters.crypto.aead import Aead
 from supportagent.adapters.crypto.vault import FileCredentialVault
 from supportagent.adapters.db.engine import make_engine
@@ -187,6 +190,7 @@ from supportagent.app.component_summaries import (
     SummaryRun,
     summarize_components,
 )
+from supportagent.app.control_binding import CONTROL_REQUEST, ControlBinding
 from supportagent.app.detector_eval import AlertQueue, DetectorEvaluator, DetectorWatchStore
 from supportagent.app.detector_review import DetectorReview, DetectorReviewStore
 from supportagent.app.doctor import Bundle, Doctor, DoctorContext, DoctorReport, default_checks
@@ -339,6 +343,7 @@ from supportagent.domain.promotion import PromotionGate
 from supportagent.domain.quality import DEFAULT_GATES, QualityGate, SplitCase, split_violations
 from supportagent.domain.readiness import ReadinessPolicy
 from supportagent.domain.recovery import RecoveryOptions, RecoveryStep, observed_starts
+from supportagent.domain.runbook_run import ContainerState
 from supportagent.domain.severity import Severity, SeverityStrategy, SourcePrioritySeverity
 from supportagent.domain.signal_detectors import (
     NotProposed,
@@ -441,7 +446,7 @@ from supportagent.evals.scoring import CaseRun
 from supportagent.evals.trace_lab import TraceGates, TraceOutcome, TraceScenario, TraceSuite
 from supportagent.ports.access import AccessVerifier
 from supportagent.ports.clock import Clock
-from supportagent.ports.control import ContainerControl
+from supportagent.ports.control import ContainerControl, Operation
 from supportagent.ports.diagnostics import AutomationActorStore, DiscoveryProbe, ProbeRows
 from supportagent.ports.events import EventSink
 from supportagent.ports.identity import IdentityProvider
@@ -907,7 +912,7 @@ def build_outbox_executor(  # noqa: PLR0913 — config plus the injectable ports
         lease_s=outbox_claim_lease_s(config, clock=clock),
         send_budget_s=outbox_claim_budget_s(config, clock=clock),
         dlp=_outbound_dlp(),
-        system_handlers=build_system_handlers(_container_control(config)),
+        system_handlers=build_system_handlers(_container_control(config, master_key)),
     )
 
 
@@ -1349,7 +1354,7 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
         RunbookSteps(
             uow=uow,
             gate=gate,
-            control=_container_control(config),
+            control=_container_control(config, master_key),
             catalog=catalog,
             sops=_sop_docs(service_docs, clock, versions),
             clock=clock,
@@ -1382,9 +1387,97 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
     )
 
 
-def _container_control(config: AppConfig) -> ContainerControl | None:
-    """ADR-0027 §4: the bound container control credential (none bound yet: WP-218)."""
-    return None
+def build_control_binding(
+    config: AppConfig,
+    *,
+    engine: Engine,
+    master_key: bytes,
+    clock: Clock | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> tuple[ControlBinding, SqlUnitOfWork]:
+    """ADR-0027 §4: ``control bind|verify|unbind``; commit the returned unit of work."""
+    clock = clock or SystemClock()
+    uow = SqlUnitOfWork(engine)
+    audit = OnboardingAudit(
+        events=_event_sink(uow, master_key, clock), ids=UlidIdGenerator(), clock=clock,
+        tenant_id=config.tenant.id,
+    )  # fmt: skip
+    binding = ControlBinding(
+        store=credential_vault(config, master_key),
+        verifier=DockerProxyVerifier(transport=transport),
+        can=CONTROL_CAN,
+        cannot=CONTROL_CANNOT,
+        canary=config.control.canary,
+        audit=audit,
+        clock=clock,
+        timeout_s=config.control.timeout_s,
+    )
+    return binding, uow
+
+
+def control_command[T](
+    config: AppConfig,
+    action: Callable[[ControlBinding], T],
+    *,
+    master_key: bytes | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> T:
+    """Run one ``control`` action with its audit events committed."""
+    key = master_key if master_key is not None else load_master_key_default()
+    engine = make_engine(config.database.url.get_secret_value())
+    try:
+        binding, uow = build_control_binding(
+            config, engine=engine, master_key=key, transport=transport
+        )
+        with uow:
+            done = action(binding)
+            uow.commit()
+        return done
+    finally:
+        engine.dispose()
+
+
+def _control_reverified(config: AppConfig, key: bytes) -> list[tuple[str, bool, str]]:
+    """ADR-0027 §4: the control credential's probes again, with the read ones."""
+    if not Path(config.onboarding.credentials_vault).exists():
+        return []
+    found = control_command(config, lambda b: b.reverify(actor="worker"), master_key=key)
+    return [] if found is None else [(CONTROL_REQUEST, found.bound, found.why or "")]
+
+
+class _VaultControl:
+    """ADR-0027 §4: the proxy behind the credential bound now (read on every call).
+
+    Binding or unbinding takes effect without a restart. With none bound, every
+    call is refused: a step can't be dry-run or run.
+    """
+
+    def __init__(self, config: AppConfig, master_key: bytes | None) -> None:
+        self._config = config
+        self._key = master_key
+
+    def _control(self) -> DockerProxyControl:
+        config = self._config
+        stored = None
+        if Path(config.onboarding.credentials_vault).exists():
+            key = self._key if self._key is not None else load_master_key_default()
+            stored = credential_vault(config, key).get(CONTROL_REQUEST)
+        if stored is None:
+            raise ExternalServiceError(  # noqa: TRY003
+                "no container control credential is bound (supportagent control bind)"
+            )
+        return DockerProxyControl(stored.secret, timeout_s=config.control.timeout_s)
+
+    def state(self, container: str) -> ContainerState:
+        return self._control().state(container)
+
+    def act(self, container: str, operation: Operation) -> None:
+        self._control().act(container, operation)
+
+
+def _container_control(config: AppConfig, master_key: bytes | None = None) -> ContainerControl:
+    """ADR-0027 §4: container control through whichever credential is bound."""
+    return _VaultControl(config, master_key)
 
 
 def _sop_docs(
@@ -1459,7 +1552,7 @@ def build_runbook_job(  # noqa: PLR0913 — config plus the worker's ports and s
     return RunbookSteps(
         uow=uow,
         gate=gate,
-        control=control or _container_control(config),
+        control=control or _container_control(config, master_key),
         catalog=catalog,
         sops=_sop_docs(
             build_knowledge_index(config, transport=transport),
@@ -1857,10 +1950,13 @@ def build_worker(  # noqa: PLR0913 — config plus the test seams
                 interval_s=float(config.onboarding.verify_interval_h * 3600),
                 run=lambda: onboard_verify_job(
                     verify=lambda: [
-                        (o.request.id, o.bound, o.why or "")
-                        for o in onboard_verify(
-                            config, actor="worker", engine=engine, master_key=key, clock=clock
-                        )
+                        *(
+                            (o.request.id, o.bound, o.why or "")
+                            for o in onboard_verify(
+                                config, actor="worker", engine=engine, master_key=key, clock=clock
+                            )
+                        ),
+                        *_control_reverified(config, key),
                     ],
                     lease=lease,
                     owner=owner,

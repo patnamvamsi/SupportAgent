@@ -38,7 +38,13 @@ class Verdict:
     why: str | None
 
 
-def judge(results: Sequence[ProbeResult], *, can: Sequence[str], cannot: Sequence[str]) -> Verdict:
+def judge(
+    results: Sequence[ProbeResult],
+    *,
+    can: Sequence[str],
+    cannot: Sequence[str],
+    scope: str = "a read-only account",
+) -> Verdict:
     """The verdict on a verifier's results for the contract's probes (one each, any order)."""
     by_probe = {(r.kind, r.probe): r for r in results}
     for probe in can:
@@ -52,7 +58,7 @@ def judge(results: Sequence[ProbeResult], *, can: Sequence[str], cannot: Sequenc
         if r is None:
             return Verdict(False, f"{probe!r} wasn't probed")
         if r.outcome == "allowed":
-            return Verdict(False, f"it can {probe}, and a read-only account can't: {r.detail}")
+            return Verdict(False, f"it can {probe}, and {scope} can't: {r.detail}")
         if r.outcome != "refused":
             return Verdict(False, f"couldn't prove it can't {probe}: {r.detail or r.outcome}")
     return Verdict(True, None)

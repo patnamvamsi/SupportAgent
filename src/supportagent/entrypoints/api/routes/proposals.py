@@ -51,7 +51,8 @@ def approve(
 ) -> dict[str, str | None]:
     """409 ``stale_proposal`` on a hash mismatch; 403 ``self_approval`` (02 §2).
 
-    A comms plan returns ``outbox_id: null``: approving it sends nothing.
+    A comms plan returns ``outbox_id: null``: approving it sends nothing. A
+    two-person kind's first signature returns ``approval_id: null`` (ADR-0027).
     """
     done = ctx.approvals().approve(
         proposal_id, user.id, seen_hash=body.payload_hash, reason=body.reason, grants=user.grants

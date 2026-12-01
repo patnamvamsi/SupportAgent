@@ -112,6 +112,8 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 _RESET_ORDER: tuple[str, ...] = (
     # 0027 (WP-217): runbook_steps references proposals and cases.
     "runbook_steps",
+    # 0029 (WP-218): approval_signatures references proposals and users.
+    "approval_signatures",
     # 0028 (WP-217): versions references users.
     "versions",
     "onboarding_requests",

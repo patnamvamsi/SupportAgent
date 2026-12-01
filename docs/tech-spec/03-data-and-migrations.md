@@ -210,7 +210,7 @@ Alembic revisions live in `migrations/versions/`, named `NNNN_<slug>.py`, with l
 | 0015 | grant_conditions | BL-054 | modular | `policy_grants.conditions_json` (ADR-0014 part 2; a plain ADD/DROP COLUMN on both engines, no rebuild under the INV-01 trigger) |
 | 0027 | runbook_steps | WP-217 | v0.2 | `runbook_steps` (a recovery runbook's steps as they run, ADR-0027) |
 | 0028 | versions | WP-217 (was WP-205's 0201) | v0.2 | `versions`, plus `content` and `deployed_ts`; a CHECK keeps a version inactive unless a person approved it and its holdout check passed |
-| 0202 | two_person | WP-206 | v0.2 | `approvals` multi-approver support + trigger update |
+| 0029 | two_person | WP-218 (was WP-206's 0202) | v0.2 | `approval_signatures` (one per person per proposal); `trg_outbox_inv01` recreated: `TWO_PERSON_KINDS` need two different people's signatures for the payload hash, `SYSTEM_KINDS` never on the grant path |
 
 Rules:
 - A migration that changes a trigger recreates it with `DROP TRIGGER IF EXISTS` + `CREATE`, in the same revision, for both dialects.

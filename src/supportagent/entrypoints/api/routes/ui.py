@@ -42,6 +42,7 @@ from supportagent.domain.errors import (
     NotFound,
     SupportAgentError,
 )
+from supportagent.domain.kinds import TWO_PERSON_KINDS, ActionKind
 from supportagent.domain.rbac import Permission, service_role_scope
 from supportagent.domain.recovery import (
     MAX_RECOVERY_STEPS,
@@ -267,6 +268,8 @@ def _proposal_page(  # noqa: PLR0913 — the page plus its optional error state
         error=error,
         p=proposal,
         can_decide=can_decide,
+        two_person=ActionKind(proposal.action_kind) in TWO_PERSON_KINDS,
+        signatures=ctx.queries().signatures(proposal_id),
     )
 
 

@@ -720,6 +720,14 @@ class PluginsConfig(DomainModel):
     cache_dir: str = "local/catalogs"
 
 
+class ControlConfig(DomainModel):
+    """ADR-0027 §4: the write credential's scoped proxy (``supportagent control bind``)."""
+
+    #: The listed container the binding probes restart to prove the credential works.
+    canary: str = Field(default="sa-control-canary", pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+    timeout_s: float = Field(default=30.0, gt=0, le=120)
+
+
 class OnboardingConfig(DomainModel):
     """ADR-0017 (WP-A6): switches for what onboarding's results change at runtime.
 
@@ -877,6 +885,8 @@ class AppConfig(DomainModel):
     pii: PiiConfig = Field(default_factory=PiiConfig)
     #: ADR-0021: where flows live, and which may read business records.
     tracing: TracingConfig = Field(default_factory=TracingConfig)
+    #: ADR-0027 §4: container control through the scoped proxy, once bound.
+    control: ControlConfig = Field(default_factory=ControlConfig)
 
     @model_validator(mode="after")
     def _webhook_sources_unique(self) -> AppConfig:
