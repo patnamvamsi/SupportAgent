@@ -129,6 +129,7 @@ def test_a_person_resolves_a_ticketless_case_with_its_outcome(
 
     missing = _post(http, "case_a", classification="runtime/down", severity="P1")
     assert missing.status_code != 303 and "real one" in missing.text
+    assert "validation error" not in missing.text, "the sentence, not pydantic's report"
     unknown = _post(http, "case_a", classification="db/slow", severity="P1", cause="right")
     assert unknown.status_code != 303, "a label the service doesn't have"
     assert _status(db, "case_a") == "triaged"

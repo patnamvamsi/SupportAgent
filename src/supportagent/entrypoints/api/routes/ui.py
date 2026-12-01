@@ -166,6 +166,15 @@ def _error(
     )
 
 
+def _message(exc: SupportAgentError) -> str:
+    """What a person reads: a validation error's own sentence, not pydantic's report."""
+    if isinstance(exc, DomainValidationError):
+        errors = exc.errors()
+        if errors:
+            return "; ".join(str(e["msg"]).removeprefix("Value error, ") for e in errors)
+    return str(exc)
+
+
 def _status_for(exc: SupportAgentError) -> int:
     if isinstance(exc, AuthorizationDenied):
         return 409 if exc.code == "stale_proposal" else 403
@@ -198,7 +207,7 @@ def _page(
     try:
         return build(user)
     except (NotFound, AuthorizationDenied, ConcurrencyConflict, DomainValidationError) as exc:
-        return _error(request, ctx, user, _status_for(exc), str(exc))
+        return _error(request, ctx, user, _status_for(exc), _message(exc))
 
 
 async def _post(
