@@ -235,14 +235,13 @@ class ContainerHandler:
 def build_system_handlers(control: ContainerControl | None) -> dict[ActionKind, SystemHandler]:
     """ADR-0027: the container kinds, once a control credential is bound.
 
-    ``service_stop`` needs two approvers; it is wired once the two-person rule is
-    enforced at the database edge (WP-218).
+    ``service_stop`` needs two approvers, which the outbox trigger enforces (0029).
     """
     if control is None:
         return {}
     return {
         kind: ContainerHandler(control, kind)
-        for kind in (ActionKind.SERVICE_RESTART, ActionKind.SERVICE_START)
+        for kind in (ActionKind.SERVICE_RESTART, ActionKind.SERVICE_STOP, ActionKind.SERVICE_START)
     }
 
 

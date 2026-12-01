@@ -44,6 +44,7 @@ from supportagent.domain.kinds import (
     CUSTOMER_FACING_KINDS,
     NEVER_EXECUTABLE_KINDS,
     SYSTEM_KINDS,
+    TWO_PERSON_KINDS,
     ActionKind,
 )
 from supportagent.domain.model.action import ActionSpec
@@ -282,8 +283,14 @@ class GateService:
         *,
         seen_hash: str,
         reason: str | None = None,
-    ) -> str:
+    ) -> str | None:
         """Record a human approval of a ``pending_approval`` proposal (01 §7.10).
+
+        ADR-0027 (WP-218): a kind in ``TWO_PERSON_KINDS`` needs two different
+        people. The first signs and the proposal stays ``pending_approval``
+        (``None`` is returned); the second, a different person who saw the same
+        payload hash, approves it. The same approver twice is refused, and the
+        outbox trigger checks the two signatures again.
 
         The approval is only valid against the payload hash the approver
         actually saw (``seen_hash``); a stale hash is an
@@ -297,7 +304,7 @@ class GateService:
             row = (
                 self._uow.connection.execute(
                     sa.text(
-                        "SELECT tenant_id, status, payload_hash, trace_id "
+                        "SELECT tenant_id, status, payload_hash, trace_id, action_kind "
                         "FROM proposals WHERE id = :id"
                     ),
                     {"id": proposal_id},
@@ -311,6 +318,7 @@ class GateService:
             current = ProposalStatus(str(row["status"]))
             stored_hash = str(row["payload_hash"])
             row_trace_id = str(row["trace_id"])
+            two_person = ActionKind(str(row["action_kind"])) in TWO_PERSON_KINDS
 
             if current in (ProposalStatus.APPROVED, ProposalStatus.EXECUTED):
                 raise ConcurrencyConflict(  # noqa: TRY003 — the second signer loses
@@ -325,6 +333,12 @@ class GateService:
                     f"payload hash mismatch for proposal {proposal_id!r}",
                     code="stale_proposal",
                 )
+
+            if two_person and not self._second_signature(
+                proposal_id, approver_id, tenant_id, stored_hash, row_trace_id, now
+            ):
+                self._uow.commit()
+                return None
 
             approved = next_status(current, ProposalEvent.APPROVED)
             approval_id = self._ids.new(IdPrefix.APPROVAL)
@@ -364,6 +378,59 @@ class GateService:
             )
             self._uow.commit()
         return approval_id
+
+    def _second_signature(  # noqa: PLR0913, PLR0917 — the proposal, the person and the trace
+        self,
+        proposal_id: str,
+        approver_id: str,
+        tenant_id: str,
+        payload_hash: str,
+        trace_id: str,
+        now: datetime,
+    ) -> bool:
+        """Sign a two-person proposal; ``True`` when this is the second person's signature."""
+        conn = self._uow.connection
+        signed = {
+            str(r[0])
+            for r in conn.execute(
+                sa.text(
+                    "SELECT approver_id FROM approval_signatures "
+                    "WHERE proposal_id = :p AND tenant_id = :t AND payload_hash = :h"
+                ),
+                {"p": proposal_id, "t": tenant_id, "h": payload_hash},
+            )
+        }
+        if approver_id in signed:
+            raise DomainValidationError(  # noqa: TRY003
+                "you approved this already: a second, different person must approve it"
+            )
+        conn.execute(
+            sa.text(
+                "INSERT INTO approval_signatures (id, tenant_id, proposal_id, approver_id, "
+                "payload_hash, signed_ts) VALUES (:id, :t, :p, :u, :h, :ts)"
+            ),
+            {
+                "id": self._ids.new(IdPrefix.APPROVAL),
+                "t": tenant_id,
+                "p": proposal_id,
+                "u": approver_id,
+                "h": payload_hash,
+                "ts": int(now.timestamp()),
+            },
+        )
+        if not signed:
+            self._append_gate_event(
+                tenant_id=tenant_id,
+                trace_id=trace_id,
+                span_id="gate_sign",
+                parent_span_id=None,
+                proposal_id=proposal_id,
+                actor=approver_id,
+                transition="signed_1_of_2",
+                ts=now,
+            )
+            return False
+        return True
 
     # --- reject -------------------------------------------------------------
 
