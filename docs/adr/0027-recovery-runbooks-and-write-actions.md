@@ -74,6 +74,7 @@ The gate, INV-01, the outbox and the hash check stay as they are. Each step is o
 3. **The recurrence threshold.** N = 3, and drills don't count toward it.
 4. **Suggested steps.** The agent pre-fills the steps it observed, and a person confirms each one by submitting it.
 5. **Alerts only (implementation note, 2026-12-01).** A deployment with no ticket connector can run `mode: assisted`. Its triage is recorded as in shadow, since there is no ticket to act on, and the only proposals are RCA's recovery runbook steps. Comms plans are refused, and the executor's ticket sink refuses every write. The proving ground sends alerts only, so this is what §7 of ADR-0022 needs.
+6. **Held cases (2026-12-01).** In assisted mode, RCA also runs on a case triage held for a label that isn't proven yet (`class-not-ready`, `low-calibrated-score`, `unconfirmed-high-severity`), as shadow mode already did. From such a case only its recovery runbook starts: a step is proposed only when the probes SUPPORT its cause, and a person approves each one after its dry run. No note step, page note or auto grant applies. A new system's labels start uncalibrated, so without this no runbook could run until 16 outcomes had confirmed the label.
 
 ## Consequences
 
