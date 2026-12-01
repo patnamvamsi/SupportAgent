@@ -85,4 +85,45 @@
     }));
     filter.addEventListener("input", apply);
   }
+
+  // --- a case's outcome: the seal stays off until the form has what the server asks for ----
+  // The server checks the same rules; this only says what is missing before a round trip.
+  const outcome = document.querySelector("form[data-outcome]");
+  if (outcome) {
+    const button = outcome.querySelector("button[type=submit]");
+    const needs = outcome.querySelector("[data-outcome-needs]");
+    const pick = (sel) => outcome.querySelector(sel);
+    const check = () => {
+      const missing = [];
+      const mark = (el, bad) => {
+        if (!el) return;
+        el.classList.toggle("needs-input", bad);
+        if (bad) missing.push(el.dataset.need);
+      };
+      const box = (el) => el && el.closest("[data-need]");
+      const falseAlarm = !!(pick("input[name=false_alarm]") || {}).checked;
+      const cls = pick("select[name=classification]");
+      const sev = pick("select[name=severity]");
+      const cause = pick("input[name=cause]");
+      mark(box(cls), !!cls && !falseAlarm && !cls.value);
+      mark(box(sev), !!sev && !falseAlarm && !sev.value);
+      mark(box(cause), !!cause && !falseAlarm && !pick("input[name=cause]:checked"));
+      let steps = 0;
+      outcome.querySelectorAll(".step-row[data-need]").forEach((row) => {
+        const [kind, target] = row.querySelectorAll("select");
+        if (kind.value && target.value) steps += 1;
+        mark(row, !!kind.value !== !!target.value);
+      });
+      const by = pick("select[name=confirmed_by]");
+      const which = pick("select[name=check]");
+      mark(box(by), !!by && steps > 0 && !by.value);
+      mark(box(which), !!which && !!by && by.value === "check" && !which.value);
+      button.disabled = missing.length > 0;
+      needs.hidden = missing.length === 0;
+      needs.textContent = missing.length ? "Still needed: " + missing.join("; ") + "." : "";
+    };
+    outcome.addEventListener("change", check);
+    outcome.addEventListener("input", check);
+    check();
+  }
 })();

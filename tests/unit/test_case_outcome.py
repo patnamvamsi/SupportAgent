@@ -126,9 +126,13 @@ def test_a_person_resolves_a_ticketless_case_with_its_outcome(
     page = http.get("/ui/cases/case_a").text
     assert "Resolve with this outcome" in page
     assert "compose_container_down" in page, "the person judges the RCA's cause"
+    # The form says what is still needed (ui.js keeps the seal off until it is there).
+    assert "data-outcome" in page and "data-outcome-needs" in page
+    assert 'data-need="whether the RCA\'s cause was the real one"' in page
 
     missing = _post(http, "case_a", classification="runtime/down", severity="P1")
     assert missing.status_code != 303 and "real one" in missing.text
+    assert "validation error" not in missing.text, "the sentence, not pydantic's report"
     unknown = _post(http, "case_a", classification="db/slow", severity="P1", cause="right")
     assert unknown.status_code != 303, "a label the service doesn't have"
     assert _status(db, "case_a") == "triaged"
