@@ -7,8 +7,13 @@ System D (``evals/live/system-d``) is an alerts-only Compose streaming stack:
 feed -> broker -> writer (with its cursor) -> store, read by an api, and a backfill
 run by hand. The installer's answers point an instance at its checkout and its
 Prometheus and Loki; from there the instance onboards with nobody's help, a person
-reviews with one click per list, and two incidents happen. Nothing here has a model:
-the run in CI shows what structure alone gives.
+reviews with one click per list, and two incidents happen. Onboarding has no model:
+the run in CI shows what structure alone gives. Triage's model is scripted.
+
+The instance runs assisted, alerts only (ADR-0027): when the writer goes down, RCA
+proposes its runbook's step with the dry run, a person approves it, and the agent
+starts the container through the scoped proxy and verifies the cause is gone
+(ADR-0022 §7.3, the same scenario as on the proving ground).
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ from supportagent.bootstrap import (
     _catalog_view,
     _outcome_labels,
     _UnrecordedProvider,
+    build_control_binding,
     build_worker,
     catalog_review_for,
     detector_review_for,
@@ -40,14 +46,28 @@ from supportagent.bootstrap import (
 )
 from supportagent.config.loader import load_config
 from supportagent.config.local_install import parse_env
+from supportagent.domain.errors import LLMUnavailable
 from supportagent.entrypoints.cli.main import app
+from supportagent.ports.llm import ProviderRequest, ProviderResponse
 from tests.unit.api_support import ADA, TENANT, login, make_client
-from tests.unit.system_d import ROOT, SystemD
+from tests.unit.system_d import PROXY, ROOT, SystemD
 
 pytestmark = pytest.mark.unit
 
 _KEY = b"test" * 8
 _SOURCE = (ROOT / "sources" / "git").resolve()
+#: ADR-0027: the reviewed recovery runbooks, and the one catalog entry that names a
+#: container (which container a step acts on is the deployment's to say).
+_RUNBOOKS = (ROOT / "runbooks").resolve()
+_WRITER = """version: system-d
+services:
+- name: writer
+  resources: [writer, writer.rollup_hourly]
+  stack: [container, docker-compose]
+  container: readings-writer-1
+  docs: [ops]
+  paging_integration: none:readings-team
+"""
 
 
 def _install(tmp_path: Path) -> tuple[Any, str]:
@@ -71,17 +91,43 @@ def _install(tmp_path: Path) -> tuple[Any, str]:
     out = tmp_path / "local"
     result = CliRunner().invoke(app, ["init", "--dir", str(out), "--answers", str(answers)])
     assert result.exit_code == 0, result.output
+    (out / "catalog.yaml").write_text(_WRITER)
     config = load_config(out / "supportagent.yaml", parse_env((out / ".env").read_text()))
+    knowledge = {"sources": [{"kind": "git_markdown", "space": "ops", "path": str(_RUNBOOKS)}]}
     config = config.model_copy(
         update={
             "tenant": config.tenant.model_copy(update={"id": TENANT}),
+            # Alerts only, assisted: the only actions are approved runbook steps.
+            "mode": "assisted",
+            "knowledge": type(config.knowledge).model_validate(knowledge),
             "paths": config.paths.model_copy(update={"catalog": str(out / "catalog.yaml")}),
-            "onboarding": config.onboarding.model_copy(update={"workspace": str(tmp_path / "ws")}),
+            "onboarding": config.onboarding.model_copy(
+                update={
+                    "workspace": str(tmp_path / "ws"),
+                    "credentials_vault": str(tmp_path / "credentials.vault"),
+                }
+            ),
         }
     )
     # The checkout is mounted at /mnt/system in the container; here it is where it is.
     manifest = (out / "system.yaml").read_text().replace("file:/mnt/system", f"file:{_SOURCE}")
     return config, manifest
+
+
+class _Triage:
+    """The triage model, scripted: what a model reads in each alert (ADR-0022 §7.2).
+
+    Onboarding has no model here; the worker's triage does, as a deployment's would,
+    so a case is held for an unproven label (not for a missing model) and RCA runs.
+    Anything else asked of a model is unavailable: RCA's checks need none.
+    """
+
+    def complete_json(self, request: ProviderRequest) -> ProviderResponse:
+        if "classification" not in request.json_schema.get("properties", {}):  # type: ignore[operator]
+            raise LLMUnavailable("System D has no model for this")  # noqa: TRY003
+        label = "runtime/down" if "not running" in request.user else "runtime/stalled"
+        body = {"classification": label, "severity": "P2", "summary": "x", "confidence": 0.9}
+        return ProviderResponse(json.dumps(body), "system-d-triage", 10, 20, 1)
 
 
 def _history(config: Any, system: SystemD) -> HttpSignalHistory:
@@ -142,7 +188,7 @@ def test_system_d_onboarding_lab_runs() -> None:
     assert services == {*truth["running"], *truth["defined_not_running"]}
 
 
-def test_system_d_self_onboards_end_to_end(  # noqa: PLR0915 — one story, start to end
+def test_system_d_self_onboards_end_to_end(  # noqa: PLR0912, PLR0915 — one story, start to end
     tmp_path: Path, db: Any, clock: Any, ids: Any, master_key: bytes
 ) -> None:
     config, manifest = _install(tmp_path)
@@ -208,7 +254,10 @@ def test_system_d_self_onboards_end_to_end(  # noqa: PLR0915 — one story, star
     ):
         done = http.post(path, data={"csrf_token": token, **form}, follow_redirects=False)
         assert done.status_code == 303, (path, done.text[:300])
-    assert {e.name for e in review.accepted()} == set(drafted)
+    # The deployment's own entry (the writer, with its container) is kept as it is.
+    kept = {d["entry"]["name"] for d in review.state()["drafts"] if d["status"] == "kept"}
+    assert kept == {"writer"}
+    assert {e.name for e in review.accepted()} | kept == set(drafted)
     assert {d.id for d in detectors.enabled("internal")} == set(expected["proposed"])
 
     clock.advance(3600)
@@ -223,10 +272,25 @@ def test_system_d_self_onboards_end_to_end(  # noqa: PLR0915 — one story, star
         master_key=master_key,
         clock=clock,
         ids=ids,
-        llm_provider=_UnrecordedProvider(),
+        llm_provider=_Triage(),
         signals=history,
+        transport=system.transport,
     )
     jobs = {j.name: j for j in worker.jobs}
+
+    # The control proxy lists the containers a runbook may act on (ADR-0027 §4).
+    system.listed = frozenset(
+        i["recovery"]["container"] for i in truth["incidents"].values() if "recovery" in i
+    )
+    binding, binding_uow = build_control_binding(
+        config, engine=db, master_key=master_key, clock=clock, transport=system.transport
+    )
+    with binding_uow:
+        bound = binding.bind(f"http://supportagent:{system.proxy_token}@{PROXY}:2375", actor="ada")
+        binding_uow.commit()
+    assert bound.bound, bound
+    assert system.acted == [("sa-control-canary", "restart")], "binding probes only the canary"
+    system.acted.clear()
 
     def tick() -> None:
         jobs["detectors.evaluate"].run()
@@ -252,6 +316,8 @@ def test_system_d_self_onboards_end_to_end(  # noqa: PLR0915 — one story, star
             clock.advance(60)
             tick()
         assert firing() == set(expected_incident["fires"]), f"{name}: still down, still firing"
+        if "recovery" in expected_incident:
+            _recover(http, db, jobs, system, expected_incident)
         system.stop()
         for _ in range(30):
             clock.advance(60)
@@ -263,8 +329,11 @@ def test_system_d_self_onboards_end_to_end(  # noqa: PLR0915 — one story, star
     outcome = {i["case_service"]: i["outcome"] for i in truth["incidents"].values()}
     resolved: dict[str, int] = {}
     for case_id, service in _alert_cases(db).items():
-        assert "Resolve with this outcome" in http.get(f"/ui/cases/{case_id}").text, service
+        page = http.get(f"/ui/cases/{case_id}").text
+        assert "Resolve with this outcome" in page, service
         form = {"classification": outcome[service], "severity": "P2", "drill": "on"}
+        if "The RCA&#39;s cause" in page or "The RCA's cause" in page:
+            form["cause"] = "right"  # the person judges the cause RCA supported
         done = http.post(
             f"/ui/cases/{case_id}/outcome",
             data={"csrf_token": token, **form},
@@ -280,6 +349,43 @@ def test_system_d_self_onboards_end_to_end(  # noqa: PLR0915 — one story, star
         f"live:{label}": n for label, n in resolved.items()
     }
     assert all(c["status"] == "not_ready" for c in classes.values()), "one drill isn't proof"
+
+
+def _recover(http: Any, db: Any, jobs: dict[str, Any], system: SystemD, incident: Any) -> None:
+    """ADR-0022 §7.3: RCA proposes the runbook's step with its dry run; a person approves
+    it; the agent carries it out and verifies the cause no longer holds."""
+    expected = incident["recovery"]
+    jobs["rca.run"].run()
+    with db.connect() as conn:
+        row = conn.execute(
+            sa.text(
+                "SELECT p.id, p.action_kind, p.payload_json, p.payload_hash, p.status "
+                "FROM runbook_steps rs JOIN proposals p ON p.id = rs.proposal_id "
+                "JOIN cases c ON c.id = rs.case_id WHERE c.service = :s"
+            ),
+            {"s": incident["case_service"]},
+        ).one()
+    dry = json.loads(row.payload_json)["dry_run"]
+    assert (row.action_kind, row.status) == (expected["kind"], "pending_approval")
+    assert dry["container"] == expected["container"] and dry["before"]["running"] is False
+    assert system.acted == [], "nothing runs before a person approves"
+
+    token = http.cookies["sa_csrf"]
+    done = http.post(
+        f"/ui/proposals/{row.id}/approve",
+        data={"csrf_token": token, "payload_hash": row.payload_hash},
+        follow_redirects=False,
+    )
+    assert done.status_code == 303, done.text[:300]
+    jobs["outbox.execute"].run()
+    assert system.acted == [(expected["container"], "start")]
+    jobs["runbook.advance"].run()
+    with db.connect() as conn:
+        status, reason = conn.execute(
+            sa.text("SELECT status, reason FROM runbook_steps WHERE proposal_id = :p"),
+            {"p": row.id},
+        ).one()
+    assert status == "verified", reason
 
 
 def _watch_state(db: Any) -> dict[str, Any]:
