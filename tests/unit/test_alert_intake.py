@@ -364,7 +364,7 @@ def test_the_doctor_of_an_alerts_only_deployment(tmp_path: Any) -> None:
     checks = {c.name: c for c in default_checks(ctx.connector.name)}
     intake = checks["none.alert_intake"].run(ctx)
     assert intake.status == "pass" and "(am)" in intake.detail
-    assert checks["connector"].run(ctx).status == "warn", "shadow only, said out loud"
+    assert checks["connector"].run(ctx).status == "warn", "no ticket writes, said out loud"
     assert connector_doctor("none").discover_automation(ctx) == [], "no ticket assignees"
     with pytest.raises(ConfigError, match="no ticket connector"):
         ctx.records.read("incident", query="", fields=["sys_id"], limit=1)

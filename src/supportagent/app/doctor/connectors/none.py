@@ -15,7 +15,8 @@ class AlertIntakeCheck:
         return CheckResult(
             self.name,
             "pass",
-            f"no ticket connector: alerts arrive by webhook ({', '.join(sources)}); shadow only",
+            f"no ticket connector: alerts arrive by webhook ({', '.join(sources)}); "
+            "assisted acts only through runbook steps",
             {"sources": sources},
         )
 
