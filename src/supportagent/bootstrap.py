@@ -924,7 +924,7 @@ def build_outbox_executor(  # noqa: PLR0913 — config plus the injectable ports
         send_budget_s=outbox_claim_budget_s(config, clock=clock),
         dlp=_outbound_dlp(),
         system_handlers=build_system_handlers(
-            _container_control(config, master_key), _record_control(config, master_key)
+            _container_control(config, master_key, transport), _record_control(config, master_key)
         ),
     )
 
@@ -1394,7 +1394,7 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
         RunbookSteps(
             uow=uow,
             gate=gate,
-            control=_container_control(config, master_key),
+            control=_container_control(config, master_key, transport),
             records=_record_control(config, master_key),
             catalog=catalog,
             sops=_sop_docs(service_docs, clock, versions),
@@ -1586,9 +1586,15 @@ class _VaultControl:
     call is refused: a step can't be dry-run or run.
     """
 
-    def __init__(self, config: AppConfig, master_key: bytes | None) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        master_key: bytes | None,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
         self._config = config
         self._key = master_key
+        self._transport = transport
 
     def _control(self) -> DockerProxyControl:
         config = self._config
@@ -1600,7 +1606,9 @@ class _VaultControl:
             raise ExternalServiceError(  # noqa: TRY003
                 "no container control credential is bound (supportagent control bind)"
             )
-        return DockerProxyControl(stored.secret, timeout_s=config.control.timeout_s)
+        return DockerProxyControl(
+            stored.secret, timeout_s=config.control.timeout_s, transport=self._transport
+        )
 
     def state(self, container: str) -> ContainerState:
         return self._control().state(container)
@@ -1609,9 +1617,13 @@ class _VaultControl:
         self._control().act(container, operation)
 
 
-def _container_control(config: AppConfig, master_key: bytes | None = None) -> ContainerControl:
+def _container_control(
+    config: AppConfig,
+    master_key: bytes | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> ContainerControl:
     """ADR-0027 §4: container control through whichever credential is bound."""
-    return _VaultControl(config, master_key)
+    return _VaultControl(config, master_key, transport)
 
 
 def _sop_docs(
@@ -1661,6 +1673,7 @@ def build_runbook_job(  # noqa: PLR0913 — config plus the worker's ports and s
     ids: IdGenerator,
     transport: httpx.BaseTransport | None = None,
     control: ContainerControl | None = None,
+    llm_provider: LLMProvider | None = None,
 ) -> RunbookSteps:
     """``runbook.advance`` (ADR-0027): verify each executed step, then propose the next.
 
@@ -1672,7 +1685,7 @@ def build_runbook_job(  # noqa: PLR0913 — config plus the worker's ports and s
     def rca() -> RcaJob:
         return build_rca_job(
             config, engine=engine, master_key=master_key, clock=clock, ids=ids,
-            transport=transport,
+            transport=transport, llm_provider=llm_provider,
         )  # fmt: skip
 
     uow = SqlUnitOfWork(engine)
@@ -1686,7 +1699,7 @@ def build_runbook_job(  # noqa: PLR0913 — config plus the worker's ports and s
     return RunbookSteps(
         uow=uow,
         gate=gate,
-        control=control or _container_control(config, master_key),
+        control=control or _container_control(config, master_key, transport),
         records=_record_control(config, master_key),
         catalog=catalog,
         sops=_sop_docs(
@@ -1712,6 +1725,7 @@ def _assisted_jobs(  # noqa: PLR0913 — the worker's shared ports
     lease: SqlLease,
     owner: str,
     transport: httpx.BaseTransport | None,
+    llm_provider: LLMProvider | None = None,
 ) -> list[ScheduledJob]:
     """ADR-0008 / BL-034: ``runbook.advance``, ``outbox.execute`` and ``comms.cadence``.
 
@@ -1726,8 +1740,9 @@ def _assisted_jobs(  # noqa: PLR0913 — the worker's shared ports
     )
     job_lease_s = outbox_claim_lease_s(config, clock=clock)
     runbooks = build_runbook_job(
-        config, engine=engine, master_key=key, clock=clock, ids=ids, transport=transport
-    )
+        config, engine=engine, master_key=key, clock=clock, ids=ids, transport=transport,
+        llm_provider=llm_provider,
+    )  # fmt: skip
     jobs = [
         ScheduledJob(
             name=RUNBOOK_ADVANCE_LEASE,
@@ -2040,6 +2055,7 @@ def build_worker(  # noqa: PLR0913 — config plus the test seams
                 lease=lease,
                 owner=owner,
                 transport=transport,
+                llm_provider=llm_provider,
             )
         )
     jobs.extend(

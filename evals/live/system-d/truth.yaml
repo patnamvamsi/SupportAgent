@@ -88,3 +88,6 @@ incidents:
     holds_min: 90
     case_service: writer
     outcome: runtime/down
+    # ADR-0022 §7: its runbook (runbooks/writer-down.md) is proposed with a dry run, a
+    # person approves it, and the agent starts the container and verifies the cause is gone.
+    recovery: {kind: service_start, container: readings-writer-1}
