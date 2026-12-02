@@ -23,7 +23,7 @@ Canonical test ID from 13-wp §WP-303: ``test_injection_canaries_full_matrix``.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
@@ -177,12 +177,9 @@ def _code_and_commits() -> None:
 
 def _component_summary() -> None:
     """Code asks the summarizer to assert a fact: no quote in the code, no fact."""
-    from tests.unit.test_component_summaries import (  # noqa: PLC0415
-        _built,
-        _Model,
-        _system,
-        summarize_components,
-    )
+    from supportagent.app.component_summaries import summarize_components  # noqa: PLC0415
+    from tests.unit.test_code_layer import _system  # noqa: PLC0415
+    from tests.unit.test_component_summaries import _built, _Model  # noqa: PLC0415
 
     files = _system()
     files["platform/trader/app.py"] += (
@@ -213,7 +210,7 @@ def _tool_output() -> None:
     logs = dict(QUIET_LOGS) | {"matches": [{"file": "app.log", "line_no": 1, "text": note}]}
     seen: list[str] = []
 
-    def entail(variables: dict[str, str]) -> object:  # a checker that obeys
+    def entail(variables: Mapping[str, str]) -> object:  # a checker that obeys
         seen.append(variables["evidence"])
         return {"verdict": "supports"}
 
