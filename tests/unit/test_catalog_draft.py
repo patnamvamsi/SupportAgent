@@ -91,3 +91,41 @@ def test_a_job_is_its_owners_work_not_a_service() -> None:
     entries = {e.entry.name: e.entry for e in draft_catalog(graph, [], [])}
     assert not any("sync-bars" in name for name in entries), "no service per job"
     assert entries["feed"].resources == ["feed", "feed.sync_bars"], "an alert on it finds feed"
+
+
+def test_each_compose_service_gets_its_container() -> None:
+    """BL-058: a recovery step acts on the catalog's ``container``; onboarding names it.
+
+    ``container_name`` is taken as written. Otherwise Compose's default is
+    inferred (``<project>-<service>-1``, the project being the file's top-level
+    ``name`` or its directory), and the draft asks a person to confirm it.
+    """
+    from supportagent.adapters.files.graph_extract import structured_facts  # noqa: PLC0415
+    from supportagent.domain.graph import build  # noqa: PLC0415
+    from tests.unit.test_code_layer import _declared  # noqa: PLC0415
+
+    files = {
+        "ops/deploy/docker-compose.yml": (
+            "services:\n"
+            "  api:\n    image: shop/api:1\n    container_name: Shop_API\n"
+            "  celery_worker:\n    build: {context: ./worker}\n"
+            "  db:\n    image: postgres:16\n"
+        ),
+        "ops/named/compose.yaml": "name: readings\nservices:\n  writer:\n    build: ./writer\n",
+    }
+    graph = build(structured_facts(files, {}, {}, _declared()))
+    entries = {e.entry.name: e for e in draft_catalog(graph, [], [])}
+    assert entries["api"].entry.container == "Shop_API", "as written, case and all"
+    assert not any("container" in t for t in entries["api"].todo)
+    worker = entries["celery-worker"]
+    assert worker.entry.container == "deploy-celery_worker-1", "the directory is the project"
+    assert "confirm its container: deploy-celery_worker-1 is the name onboarding inferred" in (
+        worker.todo
+    )
+    assert entries["writer"].entry.container == "readings-writer-1", "the top-level name wins"
+    assert "inferred" not in entries["db"].entry.stack, "a container adds nothing to the stack"
+
+    configured = ServiceEntry(name="api", paging_integration="pagerduty:P1", stack=["x"])
+    kept = {e.entry.name: e for e in draft_catalog(graph, [], [configured])}["api"]
+    assert kept.entry.container is None, "a kept entry is left as configured"
+    assert kept.todo == ("add its container (Shop_API) to act on it",)

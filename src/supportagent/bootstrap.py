@@ -6903,6 +6903,10 @@ def draft_catalog(
     A job ``part_of`` a service is that service's work, not a service of its own
     (ADR-0023 §3): its name joins the owner's ``resources``, so an alert naming
     the job resolves to the owner.
+
+    BL-058: an entry carries the ``container`` the graph names for it, the one
+    its recovery steps act on. A name onboarding inferred (a runtime default)
+    is a TODO to confirm; a kept entry without one is told the graph's.
     """
     owner_of = {
         e.src: e.dst
@@ -6924,6 +6928,7 @@ def draft_catalog(
     cis = set(incident_cis)
     out: dict[str, CatalogDraftEntry] = {}
     for raw in sorted(serving | cis):
+        implied = service_entry(graph, raw)
         known = next((e for e in configured if e.name == raw or raw in e.cmdb_ci), None)
         if known is not None:
             todo: tuple[str, ...] = (
@@ -6931,9 +6936,10 @@ def draft_catalog(
             )
             if not known.stack:
                 todo += ("add its stack (it selects the packs)",)
+            if known.container is None and "container" in implied:
+                todo += (f"add its container ({implied['container']}) to act on it",)
             out.setdefault(known.name, CatalogDraftEntry(known, "kept", todo))
             continue
-        implied = service_entry(graph, raw)
         entry = ServiceEntry.model_validate(
             implied
             | {
@@ -6945,6 +6951,9 @@ def draft_catalog(
         todo = ("add its paging_integration",) + (
             () if entry.stack else ("add its stack (it selects the packs)",)
         )
+        runtime = graph.nodes.get(f"runtime:container/{entry.container}")
+        if runtime is not None and "inferred" in runtime.tech:
+            todo += (f"confirm its container: {entry.container} is the name onboarding inferred",)
         prior = out.get(entry.name)
         if prior is not None:  # two CMDB names for one service
             merged = sorted({*prior.entry.cmdb_ci, *entry.cmdb_ci})

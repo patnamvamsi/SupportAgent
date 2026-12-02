@@ -19,6 +19,13 @@ graph:
     - {id: table:ingest_cursor, kind: Datastore, sources: [writer/writer.py, backfill/backfill.py]}
     - {id: job:writer.rollup_hourly, kind: Job, sources: [writer/writer.py]}
     - {id: external:meterfeed, kind: External, sources: [feed/feed.py, backfill/backfill.py]}
+    # BL-058: each service's container, as Compose names it (inferred: a person confirms)
+    - {id: runtime:container/readings-api-1, kind: Runtime, tech: [container, inferred], sources: [docker-compose.yml]}
+    - {id: runtime:container/readings-backfill-1, kind: Runtime, tech: [container, inferred], sources: [docker-compose.yml]}
+    - {id: runtime:container/readings-broker-1, kind: Runtime, tech: [container, inferred], sources: [docker-compose.yml]}
+    - {id: runtime:container/readings-feed-1, kind: Runtime, tech: [container, inferred], sources: [docker-compose.yml]}
+    - {id: runtime:container/readings-store-1, kind: Runtime, tech: [container, inferred], sources: [docker-compose.yml]}
+    - {id: runtime:container/readings-writer-1, kind: Runtime, tech: [container, inferred], sources: [docker-compose.yml]}
   edges:
     - {src: service:feed, kind: depends_on, dst: service:broker, sources: [docker-compose.yml]}
     - {src: service:feed, kind: calls, dst: external:meterfeed, sources: [feed/feed.py]}
@@ -39,14 +46,20 @@ graph:
     - {src: service:backfill, kind: calls, dst: external:meterfeed, sources: [backfill/backfill.py]}
     - {src: service:backfill, kind: publishes, dst: topic:readings.raw, sources: [backfill/backfill.py]}
     - {src: service:backfill, kind: reads, dst: table:ingest_cursor, sources: [backfill/backfill.py]}
+    - {src: service:api, kind: runs_on, dst: runtime:container/readings-api-1, sources: [docker-compose.yml]}
+    - {src: service:backfill, kind: runs_on, dst: runtime:container/readings-backfill-1, sources: [docker-compose.yml]}
+    - {src: service:broker, kind: runs_on, dst: runtime:container/readings-broker-1, sources: [docker-compose.yml]}
+    - {src: service:feed, kind: runs_on, dst: runtime:container/readings-feed-1, sources: [docker-compose.yml]}
+    - {src: service:store, kind: runs_on, dst: runtime:container/readings-store-1, sources: [docker-compose.yml]}
+    - {src: service:writer, kind: runs_on, dst: runtime:container/readings-writer-1, sources: [docker-compose.yml]}
 # One entry per service; the scheduled job is the writer's work, not a service.
 catalog:
-  - {name: api, resources: [api]}
-  - {name: backfill, resources: [backfill]}
-  - {name: broker, resources: [broker]}
-  - {name: feed, resources: [feed]}
-  - {name: store, resources: [store]}
-  - {name: writer, resources: [writer, writer.rollup_hourly]}
+  - {name: api, resources: [api], container: readings-api-1}
+  - {name: backfill, resources: [backfill], container: readings-backfill-1}
+  - {name: broker, resources: [broker], container: readings-broker-1}
+  - {name: feed, resources: [feed], container: readings-feed-1}
+  - {name: store, resources: [store], container: readings-store-1}
+  - {name: writer, resources: [writer, writer.rollup_hourly], container: readings-writer-1}
 running: [api, broker, feed, store, writer]
 defined_not_running: [backfill]
 detectors:

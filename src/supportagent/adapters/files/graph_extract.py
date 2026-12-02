@@ -187,6 +187,9 @@ def _declared(
                     continue
                 leaves = _flatten(extractor.format, text)
                 source = f"git:{repo}/{path}"
+                values = _file_vars(extractor, repo, path, leaves)
+                #: BL-058: component -> (its container, whether that name is inferred)
+                named: dict[str, tuple[str, bool]] = {}
                 for rule in rules:
                     key = re.compile(rule.key)
                     value = re.compile(rule.value)
@@ -195,7 +198,51 @@ def _declared(
                             groups = {**k.groupdict(), **m.groupdict()}
                             if rule.code_root and rule.component is not None:
                                 _code_root(out, repo, path, rule, groups, by_repo)
+                            if rule.container is not None:
+                                _container(named, rule, groups, values)
                             _apply(out, repo, source, rule, groups, by=f"plugin:{plugin_id}")
+                for component, (name, inferred) in sorted(named.items()):
+                    node_id = f"runtime:container/{name}"
+                    tech = ["container", "inferred"] if inferred else ["container"]
+                    out.node(node_id, "Runtime", source, tech=tech, by=f"plugin:{plugin_id}")
+                    out.edge(component, "runs_on", node_id, source, by=f"plugin:{plugin_id}")
+
+
+#: A container's name as Docker allows it; anything else isn't one.
+_CONTAINER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+
+def _file_vars(
+    extractor: Extractor, repo: str, path: str, leaves: Sequence[tuple[str, str]]
+) -> dict[str, str]:
+    """BL-058: ``{dir}`` and each of the extractor's ``vars``, for one file."""
+    directory = posixpath.basename(posixpath.dirname(path)) or repo
+    values = {"dir": re.sub(r"[^a-z0-9_-]", "", directory.lower())}
+    for name, var in extractor.vars.items():
+        key = re.compile(var.key)
+        found = next((v.strip() for leaf, v in leaves if key.search(leaf) and v.strip()), None)
+        values[name] = found if found is not None else var.default.format(**values)
+    return values
+
+
+def _container(
+    named: dict[str, tuple[str, bool]],
+    rule: ExtractRule,
+    captured: Mapping[str, str | None],
+    values: Mapping[str, str],
+) -> None:
+    """Record a component's container; a declared name beats an inferred one."""
+    if rule.container is None or rule.component is None:
+        return
+    groups = {k: _slug(v) for k, v in captured.items() if v}
+    component = rule.component.id.format(**groups)
+    raw = {k: v.strip() for k, v in captured.items() if v}
+    name = rule.container.format(**{**values, **raw})
+    if not _CONTAINER.match(name):
+        return
+    prior = named.get(component)
+    if prior is None or (prior[1] and not rule.inferred):
+        named[component] = (name, rule.inferred)
 
 
 def _apply(

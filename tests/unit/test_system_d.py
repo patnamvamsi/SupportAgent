@@ -160,8 +160,11 @@ def _facts(db: Any, clock: Any) -> tuple[set[str], set[tuple[str, str, str]]]:
 
 def _name(ref: str) -> str:
     """What a file must contain for a fact about ``ref``: ``job:writer.rollup_hourly``
-    -> ``rollup_hourly``, ``topic:readings.raw`` -> ``readings.raw``."""
+    -> ``rollup_hourly``, ``topic:readings.raw`` -> ``readings.raw``. An inferred
+    container (``runtime:container/readings-writer-1``) needs the project's name."""
     _, _, name = ref.partition(":")
+    if ref.startswith("runtime:container/"):
+        return f"name: {name.removeprefix('container/').split('-', 1)[0]}"
     return name.rpartition(".")[2] if ref.startswith("job:") else name
 
 
@@ -218,6 +221,9 @@ def test_system_d_self_onboards_end_to_end(  # noqa: PLR0912, PLR0915 — one st
     review = catalog_review_for(config, db, clock)
     drafted = {d["entry"]["name"]: d["entry"]["resources"] for d in review.state()["drafts"]}
     assert drafted == {c["name"]: c["resources"] for c in truth["catalog"]}
+    # BL-058: each with the container a recovery step acts on, Compose's name for it.
+    containers = {d["entry"]["name"]: d["entry"].get("container") for d in review.state()["drafts"]}
+    assert containers == {c["name"]: c["container"] for c in truth["catalog"]}
 
     # Detectors: measured from System D's own week, never a default.
     detectors = detector_review_for(config, db, clock)

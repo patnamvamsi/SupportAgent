@@ -146,7 +146,7 @@ def test_summary_cached_by_content_hash() -> None:
     )
     _, changed = summarize_components(_built(files), files, model, stored)
     rewritten = [c.split(" ")[0] for c in model.calls[calls:]]
-    assert rewritten == ["service:trader", "service:trader-worker"], "built from the changed code"
+    assert sorted(rewritten) == ["service:trader", "service:trader-worker"], "the changed code"
     assert changed.written == 2 and changed.reused == calls - 2
 
 

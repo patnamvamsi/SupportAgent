@@ -330,3 +330,28 @@ def test_an_extractor_is_built_in_or_declared_not_both() -> None:
         Extractor.model_validate(
             {"match": "**/x.json", "node": {"id": "database:{name}", "kind": "Database"}}
         )
+
+
+def test_a_container_rule_names_its_component_and_known_values() -> None:
+    """BL-058: a container template fills from the rule's groups, ``{dir}`` and ``vars``."""
+    from supportagent.domain.model.plugin import Extractor  # noqa: PLC0415
+
+    rule = {"key": r"^services\.(?P<svc>[^.]+)\.image$", "value": ".+"}
+    subject = {"component": {"id": "service:{svc}", "kind": "Service"}}
+    ok = Extractor.model_validate(
+        {
+            "match": "**/compose.yaml",
+            "format": "yaml",
+            "vars": {"project": {"key": "^name$", "default": "{dir}"}},
+            "rules": [rule | subject | {"container": "{project}-{svc}-1", "inferred": True}],
+        }
+    )
+    assert ok.rules[0].inferred
+    for bad in (
+        {"rules": [rule | {"container": "{svc}"}]},  # whose container?
+        {"rules": [rule | subject | {"inferred": True, "tech": ["x"]}]},  # inferred what?
+        {"rules": [rule | subject | {"container": "{project}-{svc}"}]},  # no such value
+        {"vars": {"p": {"key": "^name$", "default": "{svc}"}}, "rules": [rule | {"tech": ["x"]}]},
+    ):
+        with pytest.raises(ValidationError):
+            Extractor.model_validate({"match": "**/compose.yaml", "format": "yaml", **bad})

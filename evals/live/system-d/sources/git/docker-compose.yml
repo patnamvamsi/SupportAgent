@@ -1,4 +1,6 @@
 # System D: meter readings, streamed. feed -> broker -> writer -> store, read by api.
+# The project's name gives each container its name (readings-writer-1).
+name: readings
 services:
   broker:
     image: apache/kafka:3.8.0

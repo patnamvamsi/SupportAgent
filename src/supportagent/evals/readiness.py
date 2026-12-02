@@ -275,7 +275,9 @@ def service_entry(graph: SystemGraph, ci: str) -> dict[str, Any]:
     schema's database, a queue's broker): the packs a case on it should use.
     The graph keeps the finer edge (``publishes topic:x``) and drops the coarse
     one (``uses runtime:rabbitmq/mq``), so the container is reached through it.
-    A CI the graph doesn't know gets just its name.
+    A component that ``runs_on`` a ``runtime:container/<name>`` (BL-058) has that
+    ``container``, the one its recovery steps act on. A CI the graph doesn't
+    know gets just its name.
     """
     name = ci if ci[:1].isalnum() else f"ci-{ci}"
     node = next(
@@ -291,6 +293,9 @@ def service_entry(graph: SystemGraph, ci: str) -> dict[str, Any]:
     for src, relation, dst in sorted(graph.edges):
         target = graph.nodes.get(dst)
         if src != node.id or target is None or relation not in _FOLLOWED:
+            continue
+        if relation == "runs_on" and "container" in target.tech:
+            entry["container"] = target_name(dst, target.tech)  # BL-058
             continue
         stack |= target.tech
         container = graph.nodes.get(part_of.get(dst, ""))
