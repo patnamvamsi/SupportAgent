@@ -48,7 +48,7 @@
       {{ item("/ui/approvals", "i-seal", "Approvals", waiting.approvals if waiting else 0, "waiting for approval") }}
       {{ item("/ui/stats", "i-stats", "Stats") }}
       {% if can_review %}{{ item("/ui/trace", "i-trace", "Trace") }}{{ item("/ui/onboarding", "i-onboard", "Onboarding") }}{% endif %}
-      {% if is_admin %}<span class="group">Admin</span>{{ item("/ui/grants", "i-key", "Grants") }}{{ item("/ui/runbooks", "i-onboard", "Runbooks") }}{{ item("/ui/users", "i-users", "Users") }}{{ item("/ui/setup", "i-setup", "Setup") }}{% endif %}
+      {% if is_admin %}<span class="group">Admin</span>{{ item("/ui/grants", "i-key", "Grants") }}{{ item("/ui/runbooks", "i-onboard", "Runbooks") }}{{ item("/ui/tools", "i-key", "Tools") }}{{ item("/ui/users", "i-users", "Users") }}{{ item("/ui/setup", "i-setup", "Setup") }}{% endif %}
     </nav>
     <div class="who">
       <strong>{{ user.name }}</strong>

@@ -52,6 +52,7 @@ EXPECTED_TABLES = frozenset(
         "runbook_steps",
         "versions",
         "approval_signatures",
+        "tool_reviews",
         "cases",
         "alerts",
         "blobs",

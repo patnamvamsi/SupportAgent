@@ -1018,3 +1018,4 @@ These ADRs added subsystems after the v0.0 freeze. Where a row says "ADR", the A
 | [0025](../adr/0025-admin-ui-evidence-room.md) | The admin UI stays server-rendered, with a vendored 3D explorer | §16 |
 | [0026](../adr/0026-git-history-with-dulwich.md) | Git history read read-only with dulwich: recent changes to the lines involved, and cases linked by a shared change | §5.6, §17 (C3) |
 | [0027](../adr/0027-recovery-runbooks-and-write-actions.md) | Recovery steps recorded with a ticketless outcome; recovery runbooks distilled from 3 real recurrences; the first write actions (container restart, stop, start; a single-row update), each under a credential proven to be exactly its scope | §8.3, §10, §6.2, §12.2 |
+| [0029](../adr/0029-tool-onboarding.md) | Tool onboarding: an MCP binding is off until its eval cases pass, an admin reviews and approves it; a changed binding starts over | §7, §20 |

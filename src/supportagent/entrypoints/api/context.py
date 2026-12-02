@@ -21,6 +21,7 @@ from supportagent.app.request_review import RequestReview
 from supportagent.app.runbook_versions import RunbookVersions
 from supportagent.app.setup import SetupService
 from supportagent.app.stats import StatsService
+from supportagent.app.tool_review import ToolReviews
 from supportagent.app.trace_answer import TraceAnswer
 from supportagent.app.tracing import TraceRun
 from supportagent.app.webhooks import WebhookService
@@ -89,5 +90,7 @@ class ApiContext:
     #: ADR-0021: the reviewed flows, and one trace (flow, object id, who asks).
     flows: Callable[[], Mapping[str, Flow]] | None = None
     trace: Callable[[str, str, str], tuple[TraceRun, TraceAnswer | None]] | None = None
+    #: ADR-0029 (WP-302): bound tools' evals, trust reviews and approvals.
+    tool_reviews: Callable[[], ToolReviews] | None = None
     #: 02 §2 ``/readyz``: the database's applied revision against this build's head.
     schema: SchemaProbe | None = None

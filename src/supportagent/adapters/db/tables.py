@@ -603,6 +603,28 @@ approval_signatures = sa.Table(
     sa.UniqueConstraint("proposal_id", "approver_id", name="uq_approval_signatures_person"),
 )
 
+# 0030 (WP-302, ADR-0029): a bound tool's evals, trust review and approval, per binding hash.
+tool_reviews = sa.Table(
+    "tool_reviews",
+    metadata,
+    sa.Column("id", sa.Text, primary_key=True),
+    sa.Column("tenant_id", sa.Text, nullable=False),
+    sa.Column("capability", sa.Text, nullable=False),
+    sa.Column("binding_hash", sa.Text, nullable=False),
+    sa.Column("binding_json", sa.Text, nullable=False),
+    sa.Column("eval_json", sa.Text),
+    sa.Column("eval_passed", sa.Integer, nullable=False, server_default=sa.text("0")),
+    sa.Column("evaluated_ts", sa.BigInteger),
+    sa.Column("review_note", sa.Text),
+    sa.Column("reviewed_by", sa.Text),
+    sa.Column("reviewed_ts", sa.BigInteger),
+    sa.Column("approved_by", sa.Text),
+    sa.Column("approved_ts", sa.BigInteger),
+    sa.Column("revoked_ts", sa.BigInteger),
+    sa.Column("updated_ts", sa.BigInteger, nullable=False),
+    sa.UniqueConstraint("tenant_id", "binding_hash", name="uq_tool_reviews_binding"),
+)
+
 # 0010 (WP-109): the three feedback moments (ARCH §8.3).
 feedback = sa.Table(
     "feedback",

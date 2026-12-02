@@ -19,11 +19,16 @@ from supportagent.app.extend import Scaffold, pack_scaffold, tool_scaffold
 from supportagent.bootstrap import (
     KNOWN_TOOL_SCHEMAS,
     distill_runbook,
+    evaluate_tool_binding,
     incident_scenario,
     validate_pack,
     write_scaffold,
 )
-from supportagent.config.loader import load_config_offline
+from supportagent.config.loader import (
+    load_config_default,
+    load_config_offline,
+    load_master_key_default,
+)
 from supportagent.domain.errors import ConfigError
 
 _CONFIG = typer.Option(Path("supportagent.example.yaml"), "--config", help="Config file.")
@@ -157,6 +162,37 @@ def runbook_new(  # noqa: PLR0913, PLR0917 — one option per choice
     except ConfigError as exc:
         typer.echo(f"error: {exc}", err=True)
         raise typer.Exit(2) from exc
+
+
+@tool_app.command("eval")
+def tool_eval(
+    capability: str = typer.Argument(..., help="The bound capability, e.g. metrics.query"),
+    by: str = typer.Option(..., "--by", help="Who ran it (recorded on the review)."),
+    config: Path = typer.Option(  # noqa: B008
+        Path("supportagent.yaml"), "--config", help="Path to supportagent.yaml (02 §1)."
+    ),
+) -> None:
+    """ADR-0029: run a binding's eval cases against its server and record the result.
+
+    The binding stays off until its cases pass, an admin reviews it and approves
+    it on /ui/tools. Exit codes: 0 passed, 1 failed, 2 config.
+    """
+    try:
+        app_config = load_config_default(config)
+        view = evaluate_tool_binding(app_config, load_master_key_default(), capability, by=by)
+    except ConfigError as exc:
+        typer.echo(f"config error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    report = view.eval_report or {}
+    cases = report.get("cases")
+    for case in cases if isinstance(cases, list) else []:
+        if isinstance(case, dict):
+            mark = "ok  " if case.get("passed") else "FAIL"
+            typer.echo(f"{mark} {case.get('id')} ({case.get('kind')}): {case.get('detail')}")
+    typer.echo(("passed: " if view.state.evals_passed else "failed: ") + str(report.get("why")))
+    waiting = view.waiting_for
+    typer.echo(f"{capability}: " + (f"waiting for {waiting}" if waiting else "enabled"))
+    raise typer.Exit(0 if view.state.evals_passed else 1)
 
 
 __all__ = ["pack_app", "runbook_app", "scenario_app", "tool_app"]

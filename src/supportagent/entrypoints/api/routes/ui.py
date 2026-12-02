@@ -684,6 +684,41 @@ async def runbook_rollback(
     return await _post(request, ctx, Permission.ADMINISTER, act)
 
 
+@router.get("/ui/tools")
+def tools_page(request: Request, ctx: ApiContext = Depends(context)) -> Response:  # noqa: B008
+    """ADR-0029: each bound tool's evals, trust review and approval."""
+
+    def build(user: SessionUser) -> Response:
+        tools = ctx.tool_reviews().views() if ctx.tool_reviews is not None else []
+        return _render(request, ctx, "tools.html", user, tools=tools)
+
+    return _page(request, ctx, Permission.ADMINISTER, build)
+
+
+@router.post("/ui/tools/{capability}/{decision}")
+async def tool_decide(
+    capability: str,
+    decision: str,
+    request: Request,
+    ctx: ApiContext = Depends(context),  # noqa: B008
+) -> Response:
+    def act(user: SessionUser, form: Mapping[str, str]) -> Response:
+        if ctx.tool_reviews is None:
+            raise NotFound("no tool is bound here")  # noqa: TRY003
+        reviews = ctx.tool_reviews()
+        if decision == "review":
+            reviews.review(capability, note=form.get("note", ""), by=user.id)
+        elif decision == "approve":
+            reviews.approve(capability, by=user.id)
+        elif decision == "revoke":
+            reviews.revoke(capability, by=user.id)
+        else:
+            raise NotFound(f"no such decision {decision!r}")  # noqa: TRY003
+        return RedirectResponse("/ui/tools", status_code=303)
+
+    return await _post(request, ctx, Permission.ADMINISTER, act)
+
+
 @router.get("/ui/stats")
 def stats_page(
     request: Request,

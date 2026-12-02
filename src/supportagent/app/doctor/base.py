@@ -103,6 +103,9 @@ class DoctorContext:
     #: WP-M06: per registered MCP server, a probe returning its registration problems
     #: (raises ``ExternalServiceError`` when the server can't be reached).
     mcp_servers: Mapping[str, Callable[[], Sequence[str]]] = field(default_factory=dict)
+    #: ADR-0029 (WP-302): per bound capability, what its binding still waits for
+    #: (``None``: enabled). ``None`` here: not wired.
+    tool_waiting: Callable[[], Mapping[str, str | None]] | None = None
     #: ADR-0017 (WP-A6): what the onboarding check reads (``None``: not wired).
     load_onboarding: Callable[[], OnboardingFacts] | None = None
     #: WP-M08: the knowledge index (``None``: no sources configured).

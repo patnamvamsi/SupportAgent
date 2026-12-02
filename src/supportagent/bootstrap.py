@@ -242,6 +242,7 @@ from supportagent.app.shadow import ShadowInbound, ShadowRunner, import_history
 from supportagent.app.spend import SpendBreaker
 from supportagent.app.stats import StatsService
 from supportagent.app.sync import SyncService
+from supportagent.app.tool_review import ToolReviews, ToolView, run_evals
 from supportagent.app.tools import ToolRegistry
 from supportagent.app.trace_answer import TraceAnswer, TraceExplainer
 from supportagent.app.tracing import FlowTracer, TraceRun
@@ -310,6 +311,7 @@ from supportagent.domain.gaps import (
     unmapped_cmdb_classes,
 )
 from supportagent.domain.graph import EdgeFact, Fact, Layer, NodeFact, NodeKind, SystemGraph, build
+from supportagent.domain.hashing import JsonValue
 from supportagent.domain.ids import IdPrefix
 from supportagent.domain.incident_map import Catalogue, IncidentMap, PastIncident, catalogue
 from supportagent.domain.knowledge import DocChunk, DocMeta, KnowledgeIndex, chunk_document
@@ -329,6 +331,7 @@ from supportagent.domain.model.preclass import RuleSet
 from supportagent.domain.model.routing import Route, RoutingRule, RoutingTable
 from supportagent.domain.model.runbook import RcaBudget
 from supportagent.domain.model.shadow import ShadowRecord
+from supportagent.domain.model.tool_eval import ToolEvalCase
 from supportagent.domain.model.triage import TriageDecision
 from supportagent.domain.normalize import normalize
 from supportagent.domain.onboarding import IngestedFiles, IngestedPage, TicketHistory
@@ -359,6 +362,7 @@ from supportagent.domain.signal_detectors import (
 from supportagent.domain.slots import SLOT_VARIABLES, SlotName
 from supportagent.domain.sop import Sop, step_scope
 from supportagent.domain.tiers import Tier, TrustClass
+from supportagent.domain.tool_review import binding_hash, binding_identity
 from supportagent.domain.trace import TraceContext
 from supportagent.entrypoints.api.context import ApiContext
 from supportagent.entrypoints.worker.jobs import (
@@ -1346,6 +1350,7 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
         clock=clock,
         transport=transport,
         credentials=bound_credentials(config, master_key),
+        enabled=enabled_tool_bindings(config, engine, master_key),
     )
     rca = config.rca
     llm = _build_llm(config, buffer, ids, clock, llm_provider)
@@ -2273,6 +2278,16 @@ def build_doctor_context(  # noqa: PLR0913 — config plus the test seams
         load_packs=lambda: _pack_set(config),
         known_tools=frozenset(KNOWN_TOOL_SCHEMAS),
         mcp_servers=_mcp_probes(config, transport),
+        tool_waiting=(
+            (
+                lambda: {
+                    v.capability: v.waiting_for
+                    for v in tool_reviews_for(config, engine, clock).views()
+                }
+            )
+            if config.tools.bindings
+            else None
+        ),
         load_knowledge=lambda: build_knowledge_index(config, transport=transport, strict=True),
         load_onboarding=lambda: onboarding_facts(config, engine, clock),
         pii=build_pii_analyzer(config),
@@ -2392,6 +2407,7 @@ def _tracing(  # noqa: PLR0913, PLR0917 — the database, its key and the seams 
                 clock=clock,
                 transport=transport,
                 credentials=bound_credentials(config, master_key),
+                enabled=enabled_tool_bindings(config, db, master_key),
             )
             tracer = FlowTracer(
                 tools=tools,
@@ -3273,11 +3289,17 @@ def build_tool_registry(  # noqa: PLR0913 — the config, its event seams and wh
     clock: Clock,
     transport: httpx.BaseTransport | None = None,
     credentials: Mapping[str, Mapping[str, str]] | None = None,
+    enabled: Collection[str] | None = None,
 ) -> ToolRegistry:
     """WP-107: the configured read tools behind the registry (class/tier checked at load).
 
     ADR-0019: ``credentials`` (:func:`bound_credentials`) add the targets whose
     credentials were bound after their probes proved them read-only.
+
+    ADR-0029 (WP-302): ``enabled`` (:func:`enabled_tool_bindings`) is the binding
+    hashes an admin approved; any other binding is left out, and its capability
+    keeps its first-party adapter. ``None`` (labs and evals, which bind no real
+    server) registers every binding.
 
     ``gha_500`` (``SUPPORTAGENT_FAULT_INJECT``) makes the GitHub Actions tool
     fail as if its API were down (WP-106).
@@ -3332,8 +3354,9 @@ def build_tool_registry(  # noqa: PLR0913 — the config, its event seams and wh
             else None
         )
         tools.append(OnCallTool(pagerduty=pd, opsgenie=og))
-    tools = [t for t in tools if t.name not in cfg.bindings]  # WP-M06: a binding replaces it
-    tools.extend(_mcp_bound_tools(cfg, _mcp_clients(cfg, transport)))
+    live = _live_bindings(config, enabled)
+    tools = [t for t in tools if t.name not in live]  # WP-M06: a binding replaces it
+    tools.extend(_mcp_bound_tools(cfg, _mcp_clients(cfg, transport), only=live))
     redactor = Redactor(detectors=built_in_detectors())
     return ToolRegistry(
         tools, events=events, ids=ids, clock=clock, redact=lambda text: redactor.redact(text).text
@@ -3359,9 +3382,132 @@ def _mcp_clients(cfg: Tools, transport: httpx.BaseTransport | None) -> dict[str,
     return clients
 
 
-def _mcp_bound_tools(cfg: Tools, clients: Mapping[str, McpHttpClient]) -> list[Tool]:
+def binding_identities(config: AppConfig) -> dict[str, dict[str, JsonValue]]:
+    """ADR-0029: each configured binding as its review identity (what its hash covers)."""
+    cfg = config.tools
+    return {
+        capability: binding_identity(
+            capability=capability,
+            server_url=cfg.mcp_servers[b.mcp].url,
+            tool=b.tool,
+            trust_class=cfg.mcp_servers[b.mcp].trust_class.value,
+            tier=cfg.mcp_servers[b.mcp].tier.value,
+            profile=b.profile,
+            args=b.args,
+        )
+        for capability, b in cfg.bindings.items()
+    }
+
+
+def tool_reviews_for(
+    config: AppConfig,
+    engine: Engine,
+    clock: Clock,
+    *,
+    ids: IdGenerator | None = None,
+    master_key: bytes | None = None,
+) -> ToolReviews:
+    """ADR-0029: the configured bindings' evals, reviews and approvals."""
+    uow = SqlUnitOfWork(engine)
+    audit = OnboardingAudit(
+        events=_event_sink(uow, master_key, clock),
+        ids=ids or UlidIdGenerator(),
+        clock=clock,
+        tenant_id=config.tenant.id,
+    )
+    return ToolReviews(
+        uow=uow,
+        clock=clock,
+        ids=ids or UlidIdGenerator(),
+        tenant_id=config.tenant.id,
+        bindings=binding_identities(config),
+        audit=audit,
+    )
+
+
+def enabled_tool_bindings(
+    config: AppConfig, engine: Engine, master_key: bytes | None = None
+) -> frozenset[str]:
+    """ADR-0029: the binding hashes an admin approved (none configured: nothing to read)."""
+    if not config.tools.bindings:
+        return frozenset()
+    return tool_reviews_for(config, engine, SystemClock(), master_key=master_key).enabled_hashes()
+
+
+def load_tool_evals(config: AppConfig, capability: str) -> list[ToolEvalCase]:
+    """ADR-0029: a binding's eval cases (``tools.bindings.<capability>.evals``), by file name."""
+    binding = config.tools.bindings.get(capability)
+    if binding is None:
+        raise ConfigError(f"tools.bindings has no {capability!r}")  # noqa: TRY003
+    if binding.evals is None:
+        raise ConfigError(  # noqa: TRY003
+            f"tools.bindings.{capability}.evals: name a directory of eval cases (ADR-0029)"
+        )
+    directory = Path(binding.evals)
+    files = sorted([*directory.glob("*.yaml"), *directory.glob("*.yml")])
+    if not files:
+        raise ConfigError(f"{directory}: no eval cases (*.yaml)")  # noqa: TRY003
+    cases: list[ToolEvalCase] = []
+    for path in files:
+        try:
+            cases.append(ToolEvalCase.model_validate(load_yaml_document(path)))
+        except ValidationError as exc:
+            raise ConfigError(f"{path}: {exc}") from exc  # noqa: TRY003
+    return cases
+
+
+def evaluate_tool_binding(
+    config: AppConfig,
+    master_key: bytes,
+    capability: str,
+    *,
+    by: str,
+    transport: httpx.BaseTransport | None = None,
+) -> ToolView:
+    """``supportagent tool eval``: run a binding's cases against its server, and record the run.
+
+    Calls go through the registry RCA uses (argument binding, schema check, a
+    ``tool_call`` event each), on the eval's own trace.
+    """
+    cases = load_tool_evals(config, capability)
+    engine = make_engine(config.database.url.get_secret_value())
+    clock = SystemClock()
+    ids = UlidIdGenerator()
+    try:
+        uow = SqlUnitOfWork(engine)
+        with uow:
+            tools = build_tool_registry(
+                config,
+                events=_event_sink(uow, master_key, clock),
+                ids=ids,
+                clock=clock,
+                transport=transport,
+                enabled=None,  # the binding under evaluation isn't approved yet
+            )
+            trace = TraceContext.new(config.tenant.id, ids.new(IdPrefix.TRACE), "tool_eval")
+            passed, why, results = run_evals(capability, cases, tools.call, trace)
+            uow.commit()
+        reviews = tool_reviews_for(config, engine, clock, ids=ids, master_key=master_key)
+        return reviews.record_eval(capability, passed=passed, why=why, results=results, by=by)
+    finally:
+        engine.dispose()
+
+
+def _live_bindings(config: AppConfig, enabled: Collection[str] | None) -> frozenset[str]:
+    """The capabilities whose binding may be registered (all of them when not checked)."""
+    identities = binding_identities(config)
+    if enabled is None:
+        return frozenset(identities)
+    return frozenset(c for c, i in identities.items() if binding_hash(i) in enabled)
+
+
+def _mcp_bound_tools(
+    cfg: Tools, clients: Mapping[str, McpHttpClient], *, only: Collection[str] | None = None
+) -> list[Tool]:
     tools: list[Tool] = []
     for capability, binding in sorted(cfg.bindings.items()):
+        if only is not None and capability not in only:
+            continue
         known = capability_catalog().get(capability)
         if known is None:
             raise ConfigError(  # noqa: TRY003
@@ -3938,6 +4084,7 @@ def api_context_for(  # noqa: PLR0913 — every port the API needs, injectable f
     flows: Callable[[], Mapping[str, Flow]] | None = None,
     trace: Callable[[str, str, str], tuple[TraceRun, TraceAnswer | None]] | None = None,
     validate_manifest: Callable[[str], str] | None = None,
+    tool_reviews: Callable[[], ToolReviews] | None = None,
 ) -> ApiContext:
     """The API's per-request factories over one engine (10-wp WP-012/013).
 
@@ -4089,6 +4236,7 @@ def api_context_for(  # noqa: PLR0913 — every port the API needs, injectable f
         or (lambda service: RecoveryOptions(recovery_targets(catalog, service), checks=())),
         observed_steps=observed_steps,
         runbook_versions=runbook_versions,
+        tool_reviews=tool_reviews,
         flows=flows,
         trace=trace,
         schema=SqlSchemaProbe(engine, head=_head_revision()),
@@ -4146,6 +4294,11 @@ def build_api_context(
         recovery_options=_recovery_options(config, catalog),
         runbook_versions=lambda: build_runbook_versions(
             config, engine=engine, clock=clock, ids=UlidIdGenerator()
+        ),
+        tool_reviews=(
+            (lambda: tool_reviews_for(config, engine, clock, master_key=key))
+            if config.tools.bindings
+            else None
         ),
         observed_steps=_observed_steps(config, catalog, engine, key, clock),
         flows=lambda: {k: f for k, f in load_flows(config).items() if f.reviewed},
@@ -4222,7 +4375,7 @@ def _observed_steps(
             with uow:
                 tools = build_tool_registry(
                     config, events=_event_sink(uow, master_key, clock), ids=UlidIdGenerator(),
-                    clock=clock,
+                    clock=clock, enabled=enabled_tool_bindings(config, engine, master_key),
                 )  # fmt: skip
                 if "metrics.query" not in tools.names:
                     return []
@@ -5755,6 +5908,7 @@ def onboard_evidence(  # noqa: PLR0913 — the config, the workspace and the sea
                 clock=clock,
                 transport=transport,
                 credentials=bound_credentials(config, master_key),
+                enabled=enabled_tool_bindings(config, db, master_key),
             )
             if not any(tools.replayable(n) for n in tools.names):
                 return None
