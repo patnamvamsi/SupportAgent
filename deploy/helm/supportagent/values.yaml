@@ -1,0 +1,76 @@
+# SupportAgent's Helm chart (WP-306). One release is one instance for one system
+# (ADR-0015): a single replica, migrated before it starts. See docs/deploy/cloud.md.
+
+image:
+  repository: ghcr.io/patnamvamsi/supportagent
+  # Defaults to the chart's appVersion. Prefer a digest for production.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# supportagent.yaml. It names environment variables (*_env) and never holds secrets.
+config: |
+  # Paste your supportagent.yaml here (start from supportagent.example.yaml).
+# Or use an existing ConfigMap with a `supportagent.yaml` key instead.
+existingConfigMap: ""
+
+# catalog/services.yaml.
+catalog: |
+  version: "1"
+  services: []
+existingCatalogConfigMap: ""
+
+# A Secret holding every variable your config names, plus SA_MASTER_KEY_ENV and
+# SUPPORTAGENT_DB_URL. Required: the chart never creates secrets.
+existingSecret: ""
+
+database:
+  # postgres: SUPPORTAGENT_DB_URL points at your Postgres (recommended).
+  # sqlite: the database lives on the persistent volume; litestream replicates it.
+  mode: postgres
+  sqlite:
+    path: /app/local/supportagent.db
+    litestream:
+      enabled: true
+      image: litestream/litestream:0.3.13
+      # A Secret with LITESTREAM_REPLICA_URL (s3://..., gcs://..., abs://...) and the
+      # store's credentials (LITESTREAM_ACCESS_KEY_ID, LITESTREAM_SECRET_ACCESS_KEY, ...).
+      existingSecret: ""
+
+# /app/local: the credential vault, the onboarding workspace, installed plugins.
+persistence:
+  size: 2Gi
+  storageClass: ""
+  existingClaim: ""
+
+service:
+  type: ClusterIP
+  port: 8000
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: supportagent.example.com
+  tlsSecret: ""
+
+resources:
+  requests: {cpu: 250m, memory: 512Mi}
+  limits: {memory: 1Gi}
+
+podSecurityContext:
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  runAsNonRoot: true
+  seccompProfile: {type: RuntimeDefault}
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities: {drop: ["ALL"]}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}

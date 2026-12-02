@@ -1,0 +1,94 @@
+{{- $sqlite := eq .Values.database.mode "sqlite" -}}
+{{- $litestream := and $sqlite .Values.database.sqlite.litestream.enabled -}}
+{{- if not (has .Values.database.mode (list "postgres" "sqlite")) }}
+{{- fail "database.mode is postgres or sqlite" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "supportagent.fullname" . }}
+  labels: {{- include "supportagent.labels" . | nindent 4 }}
+spec:
+  # One instance per system (ADR-0015); never two at once, even while rolling.
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {{- include "supportagent.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "supportagent.selector" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ print .Values.config .Values.catalog | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      initContainers:
+        {{- if $litestream }}
+        # SQLite: bring the database back from its replica before anything opens it.
+        - name: restore
+          image: {{ .Values.database.sqlite.litestream.image }}
+          args: ["restore", "-if-db-not-exists", "-if-replica-exists", "-config",
+                 "/etc/litestream.yml", {{ .Values.database.sqlite.path | quote }}]
+          envFrom:
+            - secretRef: {name: {{ required "database.sqlite.litestream.existingSecret" .Values.database.sqlite.litestream.existingSecret }}}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - {name: local, mountPath: /app/local}
+            - {name: litestream, mountPath: /etc/litestream.yml, subPath: litestream.yml, readOnly: true}
+        {{- end }}
+        # The app never migrates itself (06 §2): every start runs migrate first.
+        - name: migrate
+          image: {{ include "supportagent.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["migrate", "--config", "supportagent.yaml"]
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          {{- include "supportagent.env" . | nindent 10 }}
+          {{- include "supportagent.mounts" . | nindent 10 }}
+      containers:
+        - name: app
+          image: {{ include "supportagent.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports: [{name: http, containerPort: 8000}]
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          {{- include "supportagent.env" . | nindent 10 }}
+          {{- include "supportagent.mounts" . | nindent 10 }}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 30}
+          readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 10}
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+        {{- if $litestream }}
+        # SQLite: replicate every write to the store, continuously (ARCH §8.1, WP-208).
+        - name: litestream
+          image: {{ .Values.database.sqlite.litestream.image }}
+          args: ["replicate", "-config", "/etc/litestream.yml"]
+          envFrom:
+            - secretRef: {name: {{ .Values.database.sqlite.litestream.existingSecret }}}
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - {name: local, mountPath: /app/local}
+            - {name: litestream, mountPath: /etc/litestream.yml, subPath: litestream.yml, readOnly: true}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+        {{- end }}
+      volumes:
+        - name: config
+          configMap: {name: {{ include "supportagent.configMap" . }}}
+        - name: catalog
+          configMap: {name: {{ include "supportagent.catalogMap" . }}}
+        - name: local
+          persistentVolumeClaim: {claimName: {{ include "supportagent.claim" . }}}
+        - name: tmp
+          emptyDir: {}
+        {{- if $litestream }}
+        - name: litestream
+          configMap: {name: {{ include "supportagent.fullname" . }}-litestream}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
