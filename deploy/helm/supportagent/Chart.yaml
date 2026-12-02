@@ -1,0 +1,10 @@
+apiVersion: v2
+name: supportagent
+description: SupportAgent, a self-hosted operations agent (one instance per system, ADR-0015).
+type: application
+# The chart's own version; appVersion is the image it deploys by default.
+version: 0.1.0
+appVersion: "0.2.0"
+home: https://github.com/patnamvamsi/SupportAgent
+sources: ["https://github.com/patnamvamsi/SupportAgent"]
+license: Apache-2.0

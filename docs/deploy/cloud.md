@@ -65,7 +65,24 @@ volumes:
 
 ## Kubernetes
 
-The same shape: a Job (or an init container) for `migrate`, then a single-replica Deployment.
+**With the Helm chart** ([`deploy/helm/supportagent`](../../deploy/helm/supportagent), WP-306):
+
+```bash
+kubectl create secret generic supportagent-env --from-env-file=.env   # chmod 600 first
+helm install supportagent deploy/helm/supportagent \
+  --set existingSecret=supportagent-env \
+  --set-file config=supportagent.yaml --set-file catalog=catalog/services.yaml \
+  --set ingress.enabled=true --set ingress.host=supportagent.example.com --set ingress.tlsSecret=supportagent-tls
+```
+
+- **One instance:** one replica, `Recreate` on upgrade, and `migrate` as an init container before the app starts.
+- **Volume:** a persistent volume for `/app/local` (the credential vault, the onboarding workspace). It's kept on uninstall.
+- **Hardened pod:** a read-only root filesystem, uid 10001, and every capability dropped.
+- **Database:** `database.mode: postgres` (the default) reads `SUPPORTAGENT_DB_URL` from your Secret. `database.mode: sqlite` keeps the database on the volume and replicates it with a Litestream sidecar; it's restored from the replica by an init container on start. Name a Secret with `LITESTREAM_REPLICA_URL` and the store's credentials in `database.sqlite.litestream.existingSecret`.
+- **Pinning:** `image.digest` pins the image by digest.
+- **Control proxy:** the container control proxy (`docker/control`, ADR-0027) runs on the Docker host whose containers it controls, not in the cluster.
+
+**By hand**, the same shape: a Job (or an init container) for `migrate`, then a single-replica Deployment.
 
 ```yaml
 apiVersion: apps/v1

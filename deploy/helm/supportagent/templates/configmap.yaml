@@ -1,0 +1,38 @@
+{{- if not .Values.existingConfigMap }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "supportagent.configMap" . }}
+  labels: {{- include "supportagent.labels" . | nindent 4 }}
+data:
+  supportagent.yaml: |
+{{ .Values.config | indent 4 }}
+{{- end }}
+{{- if not .Values.existingCatalogConfigMap }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "supportagent.catalogMap" . }}
+  labels: {{- include "supportagent.labels" . | nindent 4 }}
+data:
+  services.yaml: |
+{{ .Values.catalog | indent 4 }}
+{{- end }}
+{{- if and (eq .Values.database.mode "sqlite") .Values.database.sqlite.litestream.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "supportagent.fullname" . }}-litestream
+  labels: {{- include "supportagent.labels" . | nindent 4 }}
+data:
+  litestream.yml: |
+    # The replica URL and its credentials come from the environment (the Secret).
+    dbs:
+      - path: {{ .Values.database.sqlite.path }}
+        replicas:
+          - url: ${LITESTREAM_REPLICA_URL}
+            retention: 168h
+            sync-interval: 1s
+{{- end }}
