@@ -19,7 +19,7 @@ The version is single-sourced in `pyproject.toml` and exposed as `supportagent._
 
 ## 2. Database schema
 
-- Alembic revision numbers encode the release that introduced them (`00xx` v0.0, `01xx` v0.1, `02xx` v0.2, `03xx` v0.3; 03 §4).
+- Alembic revisions are numbered in one sequence (`0001` on), whatever the release. Each release's range and head are in its release notes. (The first plan encoded the release in the number, `00xx` to `03xx`; it was never used.)
 - On startup, if the DB is not at head, `/readyz` fails and the worker refuses to run (`supportagent migrate` must run first). The app never auto-migrates in production.
 - A release may only add migrations. Released revisions are immutable; fix forward.
 - Every release tag records its head revision in `docs/releases/<version>.md`.
