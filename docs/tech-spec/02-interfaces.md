@@ -136,6 +136,7 @@ FastAPI, JSON in and out, versioned by path. Every non-GET request requires an a
 | POST | `/api/v1/setup/approve` | admin | v0.0 | Approve the default T1 grants in one batch |
 | GET | `/api/v1/cases/{id}` | viewer | v0.0 | Case, decision, proposals, outbox, events summary |
 | GET | `/api/v1/traces/{trace_id}` | viewer | v0.0 | Replay view (same data as `supportagent replay`) |
+| GET | `/api/v1/traces/{trace_id}/audit` | admin | WP-304 | The signed audit report of the trace's case, as a JSON attachment (same as `supportagent audit report`; ADR-0028). The case page links it for admins |
 | POST | `/api/v1/cases/{id}/hand-back` | analyst | v0.1 | `human_owned → in_progress` |
 | GET/POST | `/api/v1/comms-plans/{id}[/approve]` | approver | v0.1 | Plan approval (`payload_hash = plan_hash`) |
 | GET | `/api/v1/stats?mode=shadow&window=30d` | viewer | v0.0 | Stats report (mode-separated) |
@@ -181,6 +182,7 @@ Rules: JavaScript only from `/static` (same-origin, vendored, CSP `script-src 's
 | `supportagent migrate [--to head]` | v0.0 | Alembic upgrade; refuses downgrade without `--allow-downgrade` | 0 ok, 2 refused |
 | `supportagent doctor [--setup] [--discover-automation] [--json]` | v0.0 | Checks (§4.1); `--setup` writes default T1 grant requests | 0 all pass, 1 any fail, 3 warnings only |
 | `supportagent replay <trace-id> [--json]` | v0.0 | Ordered event timeline with tokens and latencies | 0, 4 not found |
+| `supportagent audit report <trace-or-case> [--out FILE]` / `audit key` / `audit verify FILE [--public-key KEY]` | WP-304 | ADR-0028: the signed audit report of a trace's case (decisions, approvals and signatures, grants, sends, runbook steps, control credentials, outcomes, versions), redacted of secrets; this instance's Ed25519 public key and its id, to give an auditor once; whether a report was signed by that key and is unchanged (default key: this instance's) | 0, 1 not verified or database, 2 config, 4 not found |
 | `supportagent stats [--mode shadow\|assisted] [--window 30d] [--json]` | v0.0 | Mode-separated report | |
 | `supportagent eval run --suite smoke\|invariants\|quality [--live] [--snapshot ID] [--samples N] [--write-calibration]` | v0.0 smoke / v0.1 quality | Runs the suite; writes `evals/artifacts/<run>/report.json`. Offline by default (fixture LLM, config read without secrets); `--live` calls the configured model and is required by `--write-calibration` | 0 pass, 1 gate fail, 2 usage |
 | `supportagent eval snapshot create --id ID [--config] [--root evals/snapshots]` | v0.1 | Freezes catalog, taxonomies, pre-classifier rules and prompts with a sha256 manifest; snapshots are immutable (ARCH §11) | 0, 2 on an existing id |
