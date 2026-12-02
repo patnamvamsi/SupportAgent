@@ -120,6 +120,12 @@ class ExtractRule(DomainModel):
     the repository's component, for a file that describes many components (a
     Compose file, Kubernetes manifests): ``services.(?P<svc>[^.]+).depends_on``
     with ``component: service:{svc}`` relates each service, not the repository.
+
+    ``container`` (ADR-0027 §4, BL-058) names ``component``'s container, the one
+    a recovery step acts on: ``{name}`` from a ``container_name``, say. Besides
+    the groups it may use the extractor's ``vars`` and ``{dir}`` (the file's
+    directory, as a name). An ``inferred`` name (a default the runtime would
+    pick) gives way to a declared one in the same file, and a person confirms it.
     """
 
     key: str = Field(min_length=1)
@@ -134,6 +140,8 @@ class ExtractRule(DomainModel):
     #: its build ``context`` (relative to the file) or the ``dockerfile`` inside
     #: it. The Dockerfile's ``COPY``/``ADD`` sources are the code it runs.
     code_root: Literal["context", "dockerfile"] | None = None
+    container: str | None = None
+    inferred: bool = False
 
     @model_validator(mode="after")
     def _well_formed(self) -> ExtractRule:
@@ -158,8 +166,34 @@ class ExtractRule(DomainModel):
             raise ValueError("a to rule needs an edge and no node")  # noqa: TRY003
         if self.code_root and (self.component is None or "name" not in groups):
             raise ValueError("a code_root rule names its component and a 'name' group")  # noqa: TRY003
-        if not (self.own or self.node or self.to or self.tech or self.code_root):
-            raise ValueError("a rule yields a node, a relationship, tech or a code root")  # noqa: TRY003
+        if self.container is not None and self.component is None:
+            raise ValueError("a container rule names its component")  # noqa: TRY003
+        if self.inferred and self.container is None:
+            raise ValueError("only a container can be inferred")  # noqa: TRY003
+        if not (self.own or self.node or self.to or self.tech or self.code_root or self.container):
+            raise ValueError("a rule yields a node, an edge, tech, a code root or a container")  # noqa: TRY003
+        return self
+
+
+class ExtractVar(DomainModel):
+    """A value one file gives every rule's ``container``: its leaf at ``key``, else ``default``.
+
+    ``default`` may use ``{dir}``, the file's directory as a name (lowercased,
+    with only letters, digits, ``_`` and ``-`` kept), or the repository's name
+    for a file at its root.
+    """
+
+    key: str = Field(min_length=1)
+    default: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _well_formed(self) -> ExtractVar:
+        try:
+            re.compile(self.key)
+        except re.error as exc:
+            raise ValueError(f"bad regex {self.key!r}: {exc}") from exc  # noqa: TRY003
+        if not set(_TEMPLATE.findall(self.default)) <= {"dir"}:
+            raise ValueError(f"{self.default!r}: a default may use only {{dir}}")  # noqa: TRY003
         return self
 
 
@@ -244,6 +278,8 @@ class Extractor(DomainModel):
     #: ``lines``: one ``key value`` per line, split at the first space (``go.mod``, ``Gemfile``).
     format: Literal["json", "yaml", "env", "properties", "lines", "python"] | None = None
     rules: list[ExtractRule] = Field(default_factory=list)
+    #: BL-058: values each matching file gives its rules' ``container`` templates.
+    vars: dict[str, ExtractVar] = Field(default_factory=dict)
     node: NodeTemplate | None = None
     #: ADR-0023 §3: with ``format: python``, the library facts read off the code.
     code: list[CodeRule] = Field(default_factory=list)
@@ -261,6 +297,17 @@ class Extractor(DomainModel):
             raise ValueError("rules need a file glob and a format")  # noqa: TRY003
         if self.node is not None and not self.match.startswith("cmdb:"):
             raise ValueError("a node extractor matches a cmdb:<class>")  # noqa: TRY003
+        if self.vars and not self.rules:
+            raise ValueError("vars fill rules' container names; declare rules too")  # noqa: TRY003
+        known = {"dir", *self.vars}
+        for rule in self.rules:
+            if rule.container is None:
+                continue
+            groups = set(re.compile(rule.value).groupindex) | set(re.compile(rule.key).groupindex)
+            if not set(_TEMPLATE.findall(rule.container)) <= groups | known:
+                raise ValueError(  # noqa: TRY003
+                    f"{rule.container!r} names a value neither the rule nor vars give"
+                )
         return self
 
 
@@ -581,6 +628,7 @@ __all__ = [
     "CodeRule",
     "Detectors",
     "ExtractRule",
+    "ExtractVar",
     "Extractor",
     "GraphKind",
     "LabelSpec",
