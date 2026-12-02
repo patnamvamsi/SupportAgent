@@ -30,7 +30,8 @@ The spec in [../spec/ARCHITECTURE.md](../spec/ARCHITECTURE.md) is frozen for the
 | [0024](0024-alerts-only-learning.md) | An alerts-only system learns from outcomes a person records on the case | accepted |
 | [0025](0025-admin-ui-evidence-room.md) | The admin UI stays server-rendered and adds a vendored 3D explorer | accepted |
 | [0026](0026-git-history-with-dulwich.md) | Read Git history with dulwich, read-only, for code-aware RCA | accepted |
-| [0027](0027-recovery-runbooks-and-write-actions.md) | Recovery runbooks from resolved cases, and the first write actions | proposed |
+| [0027](0027-recovery-runbooks-and-write-actions.md) | Recovery runbooks from resolved cases, and the first write actions | accepted |
+| [0028](0028-signed-audit-reports.md) | Signed audit reports | accepted |
 | [0029](0029-tool-onboarding.md) | A bound tool runs only once it is reviewed, evaluated and approved | accepted |
 
 ## Naming

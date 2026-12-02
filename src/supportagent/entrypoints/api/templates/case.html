@@ -235,7 +235,7 @@
   </ol>
 </div>
 {% else %}<p class="muted">No steps recorded for this case yet.</p>{% endif %}
-<p><a href="/api/v1/traces/{{ c.case.trace_id }}">Full replay</a> <span class="muted">(JSON, trace <code>{{ c.case.trace_id }}</code>)</span></p>
+<p><a href="/api/v1/traces/{{ c.case.trace_id }}">Full replay</a> <span class="muted">(JSON, trace <code>{{ c.case.trace_id }}</code>)</span>{% if can_audit %} · <a href="/api/v1/traces/{{ c.case.trace_id }}/audit" download>Signed audit report</a>{% endif %}</p>
 
 </div>
 <aside class="case-side">

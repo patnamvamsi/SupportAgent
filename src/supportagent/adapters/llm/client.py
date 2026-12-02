@@ -147,6 +147,7 @@ class LLMClient:
                 0,
                 rendered_prompt_hash,
                 type(exc).__name__,
+                prompt_version=rendered.version,
             )
             return None
 
@@ -163,6 +164,7 @@ class LLMClient:
                 response.latency_ms,
                 rendered_prompt_hash,
                 type(exc).__name__,
+                prompt_version=rendered.version,
             )
             return None
 
@@ -176,6 +178,7 @@ class LLMClient:
             response.latency_ms,
             rendered_prompt_hash,
             None,
+            prompt_version=rendered.version,
         )
         return model
 
@@ -234,12 +237,16 @@ class LLMClient:
         latency_ms: int,
         rendered_prompt_hash: str,
         error: str | None,
+        *,
+        prompt_version: str | None = None,
     ) -> None:
         spec = self._slots.get(slot)
         payload: dict[str, object] = {
             "v": 1,
             "slot": slot.value,
             "rendered_prompt_hash": rendered_prompt_hash,
+            # WP-304: which prompt version the call rendered, for the audit report.
+            "prompt_version": prompt_version,
             # BL-010: the pinned (requested) model and what the provider served;
             # a mismatch is a silent remap (ARCH §9).
             "model": spec.model_id if spec is not None else None,

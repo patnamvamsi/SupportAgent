@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
+from typing import Any
 
 from supportagent.app.approvals import ApprovalService
 from supportagent.app.catalog_review import CatalogReview
@@ -92,5 +93,7 @@ class ApiContext:
     trace: Callable[[str, str, str], tuple[TraceRun, TraceAnswer | None]] | None = None
     #: ADR-0029 (WP-302): bound tools' evals, trust reviews and approvals.
     tool_reviews: Callable[[], ToolReviews] | None = None
+    #: WP-304: the signed audit report of a trace or case.
+    audit_report: Callable[[str], dict[str, Any]] | None = None
     #: 02 §2 ``/readyz``: the database's applied revision against this build's head.
     schema: SchemaProbe | None = None

@@ -37,8 +37,10 @@ from tests.unit.test_mcp_binding import (
 pytestmark = pytest.mark.unit
 
 _TRACE = TraceContext.new(TENANT, "tr_eval", "tool_eval")
-_WORKS = {"service": {"name": "orders-api"},
-          "args": {"query": 'up{service="{{service}}"}', "service": "$service.name"}}  # fmt: skip
+_WORKS = {
+    "service": {"name": "orders-api"},
+    "args": {"query": 'up{service="{{service}}"}', "service": "$service.name"},
+}
 
 
 def _grafana(args: Mapping[str, Any]) -> dict[str, Any]:
@@ -51,13 +53,22 @@ def _cases(*kinds: str) -> list[ToolEvalCase]:
     out = []
     for n, kind in enumerate(kinds):
         if kind == "works":
-            out.append(ToolEvalCase.model_validate({"id": f"c{n}", "kind": "works", **_WORKS,
-                                                    "has": ["count"]}))  # fmt: skip
+            out.append(
+                ToolEvalCase.model_validate(
+                    {"id": f"c{n}", "kind": "works", **_WORKS, "has": ["count"]}
+                )
+            )
         else:
-            out.append(ToolEvalCase.model_validate({
-                "id": f"c{n}", "kind": "fails", "service": {"name": "orders-api"},
-                "args": {"query": "nonexistent_metric", "service": "$service.name"},
-            }))  # fmt: skip
+            out.append(
+                ToolEvalCase.model_validate(
+                    {
+                        "id": f"c{n}",
+                        "kind": "fails",
+                        "service": {"name": "orders-api"},
+                        "args": {"query": "nonexistent_metric", "service": "$service.name"},
+                    }
+                )
+            )
     return out
 
 
@@ -79,8 +90,7 @@ def _reviews(db: Any, uow: Any, clock: Any, ids: Any, config: Any) -> ToolReview
         ids=ids,
         tenant_id=TENANT,
         bindings=binding_identities(config),
-        audit=OnboardingAudit(events=RecordingEventSink(), ids=ids, clock=clock,
-                              tenant_id=TENANT),  # fmt: skip
+        audit=OnboardingAudit(events=RecordingEventSink(), ids=ids, clock=clock, tenant_id=TENANT),
     )
 
 
@@ -92,7 +102,10 @@ def test_tool_enable_requires_eval_cases(
     too_few = run_evals("metrics.query", _cases("works", "fails"), call, _TRACE)
     assert too_few[:2] == (False, "2 eval case(s): at least 3 are needed")
     no_failure = run_evals("metrics.query", _cases("works", "works", "works"), call, _TRACE)
-    assert no_failure[:2] == (False, "no failure-mode case: at least one must expect the tool to fail")
+    assert no_failure[:2] == (
+        False,
+        "no failure-mode case: at least one must expect the tool to fail",
+    )
     passed, why, results = run_evals(
         "metrics.query", _cases("works", "works", "fails"), call, _TRACE
     )
@@ -142,8 +155,9 @@ def test_tool_enable_requires_admin_approval(db: Any, uow: Any, clock: Any, ids:
     assert reviews.view("metrics.query").waiting_for == (
         "an admin's approval on /ui/tools again (it was revoked)"
     )
-    failing = run_evals("metrics.query", _cases("works", "fails"), _registry(config, server).call,
-                        _TRACE)  # fmt: skip
+    failing = run_evals(
+        "metrics.query", _cases("works", "fails"), _registry(config, server).call, _TRACE
+    )
     reviews.approve("metrics.query", by="bob")
     reviews.record_eval("metrics.query", passed=False, why=failing[1], results=failing[2], by="ada")
     assert reviews.enabled_hashes() == frozenset(), "a failing run withdraws the approval"
@@ -153,8 +167,9 @@ def test_a_changed_binding_needs_review_again(db: Any, uow: Any, clock: Any, ids
     config = _config(_BOUND_CONFIG)
     server = FakeMcpServer({"query_prometheus": _grafana})
     reviews = _reviews(db, uow, clock, ids, config)
-    run = run_evals("metrics.query", _cases("works", "works", "fails"),
-                    _registry(config, server).call, _TRACE)  # fmt: skip
+    run = run_evals(
+        "metrics.query", _cases("works", "works", "fails"), _registry(config, server).call, _TRACE
+    )
     reviews.record_eval("metrics.query", passed=run[0], why=run[1], results=run[2], by="ada")
     reviews.review("metrics.query", note="Reads Prometheus through Grafana; no writes.", by="ada")
     reviews.approve("metrics.query", by="ada")
@@ -180,23 +195,31 @@ def test_an_admin_reviews_and_approves_on_the_tools_page(
 ) -> None:
     config = _config(_BOUND_CONFIG)
     server = FakeMcpServer({"query_prometheus": _grafana})
-    run = run_evals("metrics.query", _cases("works", "works", "fails"),
-                    _registry(config, server).call, _TRACE)  # fmt: skip
+    run = run_evals(
+        "metrics.query", _cases("works", "works", "fails"), _registry(config, server).call, _TRACE
+    )
     _reviews(db, uow, clock, ids, config).record_eval(
         "metrics.query", passed=run[0], why=run[1], results=run[2], by="ada"
     )
     oidc = FakeOIDC()
-    http = make_client(db, clock, ids, master_key, oidc,
-                       tool_reviews=lambda: _reviews(db, uow, clock, ids, config))  # fmt: skip
+    http = make_client(
+        db, clock, ids, master_key, oidc, tool_reviews=lambda: _reviews(db, uow, clock, ids, config)
+    )
     login(http, oidc, ADA)
     page = http.get("/ui/tools").text
     assert "metrics.query" in page and "Waiting for a trust review" in page
     token = http.cookies["sa_csrf"]
     note = {"csrf_token": token, "note": "Reads Prometheus through Grafana; no writes."}
-    assert http.post("/ui/tools/metrics.query/review", data=note,
-                     follow_redirects=False).status_code == 303  # fmt: skip
-    assert http.post("/ui/tools/metrics.query/approve", data={"csrf_token": token},
-                     follow_redirects=False).status_code == 303  # fmt: skip
+    assert (
+        http.post("/ui/tools/metrics.query/review", data=note, follow_redirects=False).status_code
+        == 303
+    )
+    assert (
+        http.post(
+            "/ui/tools/metrics.query/approve", data={"csrf_token": token}, follow_redirects=False
+        ).status_code
+        == 303
+    )
     assert "enabled" in http.get("/ui/tools").text
     logout(http)
     login(http, oidc, BOB)

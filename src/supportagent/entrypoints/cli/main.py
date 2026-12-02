@@ -10,6 +10,7 @@ from __future__ import annotations
 import typer
 
 import supportagent
+from supportagent.entrypoints.cli import audit as audit_command
 from supportagent.entrypoints.cli import control as control_command
 from supportagent.entrypoints.cli import demo_servicenow as demo_sn_command
 from supportagent.entrypoints.cli import doctor as doctor_command
@@ -69,6 +70,8 @@ app.add_typer(extend_command.scenario_app, name="scenario")
 app.add_typer(extend_command.runbook_app, name="runbook")
 # ADR-0027 §4 (WP-218): the container control credential.
 app.add_typer(control_command.app, name="control")
+# WP-304: ``supportagent audit report|verify|key``.
+app.add_typer(audit_command.app, name="audit")
 # ADR-0014 part 2 (BL-054): ``sop list`` and ``sop auto``.
 app.add_typer(sop_command.app, name="sop")
 # ADR-0021: transaction tracing.

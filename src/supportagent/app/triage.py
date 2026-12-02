@@ -338,6 +338,7 @@ class TriageService:
                     "classification": decision.classification,
                     "severity": severity_value,
                     "route_id": decision.route_id,
+                    **({"versions": decision.versions} if decision.versions else {}),
                 },
             )
             if upsert.created:

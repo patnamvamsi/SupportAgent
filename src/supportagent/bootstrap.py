@@ -28,7 +28,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Literal, cast
+from typing import Any, Literal, cast
 from urllib.parse import urlparse
 
 import anthropic
@@ -51,6 +51,7 @@ from supportagent.adapters.control.records import CAN as RECORD_CAN
 from supportagent.adapters.control.records import CANNOT as RECORD_CANNOT
 from supportagent.adapters.control.records import PostgresScopeVerifier, PsycopgRecordControl
 from supportagent.adapters.crypto.aead import Aead
+from supportagent.adapters.crypto.signing import Ed25519ReportSigner, verify_signature
 from supportagent.adapters.crypto.vault import FileCredentialVault
 from supportagent.adapters.db.engine import make_engine
 from supportagent.adapters.db.probe import SqlSchemaProbe
@@ -183,6 +184,7 @@ from supportagent.adapters.tools.records import PsycopgRecordReader, RecordsQuer
 from supportagent.adapters.tools.signal_history import HttpSignalHistory, signal_history
 from supportagent.app.access_binding import AccessBinding, BindOutcome
 from supportagent.app.approvals import ApprovalService
+from supportagent.app.audit_report import AuditReportService
 from supportagent.app.catalog_review import CatalogReview, CatalogReviewStore, LiveCatalog
 from supportagent.app.classify import Classifier
 from supportagent.app.code_rca import CodePolicy, CodeTrail, DeepBudget
@@ -274,6 +276,7 @@ from supportagent.config.schema import BasicAuth as BasicAuthConfig
 from supportagent.config.schema import ServiceNow as ServiceNowConfig
 from supportagent.config.system_manifest import Budget as ManifestBudget
 from supportagent.config.system_manifest import ConfluenceSpace, GitSource, SystemManifest
+from supportagent.domain.audit_report import check as check_audit_report
 from supportagent.domain.auto import AutoConditions
 from supportagent.domain.autopilot import (
     STEPS,
@@ -784,17 +787,32 @@ def _build_classifier(  # noqa: PLR0913 — the ports plus the provider and read
     WP-O6b: ``readiness`` (the system's last report, read at build) routes only
     the labels of ready classes; ``None`` (not onboarded) routes as before.
     """
+    calibration = calibration or _classifier_calibration(config)
     return Classifier(
         rule_set=_build_ruleset(config),
         llm=_build_llm(config, events, ids, clock, provider_override),
-        calibration=calibration or _classifier_calibration(config),
+        calibration=calibration,
         min_score=config.calibration.min_score,
         routing=_build_routing(config),
         taxonomy_labels=_taxonomy_labels(config),
         severity=_severity_strategy(config),
         packs=_pack_scope(config),
         readiness=readiness,
+        versions=_decision_versions(config, calibration),
     )
+
+
+def _decision_versions(config: AppConfig, calibration: CalibrationTable) -> dict[str, str]:
+    """WP-304: what a triage decision is made with, as the audit report names it."""
+    packs = _pack_set(config)
+    signature = calibration.signature or calibration.computed_signature()
+    return {
+        "taxonomy": packs.taxonomy_version,
+        "hypotheses": packs.hypotheses_version,
+        "rules": packs.rules_version or "-",
+        "packs": ",".join(f"{p.id}@{p.version}" for p in packs.packs),
+        "calibration": f"{calibration.grade}:{calibration.model_id}:{signature[:12]}",
+    }
 
 
 def _fitted_calibration(
@@ -4130,6 +4148,11 @@ def api_context_for(  # noqa: PLR0913 — every port the API needs, injectable f
         with uow:  # read-only: never commits
             return ReplayService(repo=events, tenant_id=tenant_id).replay(trace_id)
 
+    def audit(ref: str) -> dict[str, Any]:
+        return _audit_report_service(SqlUnitOfWork(engine), master_key, tenant_id, clock).report(
+            ref
+        )
+
     def comms_plans() -> CommsPlans:
         uow, events = _ports()
         return CommsPlans(uow=uow, clock=clock, ids=ids, events=events, tenant_id=tenant_id)
@@ -4217,6 +4240,7 @@ def api_context_for(  # noqa: PLR0913 — every port the API needs, injectable f
         queries=queries,
         stats=stats,
         replay=replay,
+        audit_report=audit,
         lifecycle=lifecycle,
         comms_plans=comms_plans,
         webhooks=webhooks,
@@ -4539,6 +4563,52 @@ def _migrations_root() -> Path:
         "alembic.ini and migrations/ not found in the source checkout or the "
         "working directory (03 §4)"
     )
+
+
+def _audit_report_service(
+    uow: SqlUnitOfWork, master_key: bytes, tenant_id: str, clock: Clock
+) -> AuditReportService:
+    """WP-304: the report reads the log and the tables, redacts, and signs."""
+    redactor = Redactor(detectors=outbound_detectors())
+
+    def redact(text: str) -> tuple[str, Mapping[str, int]]:
+        found = redactor.redact(text)
+        return found.text, found.counts_by_class
+
+    return AuditReportService(
+        uow=uow,
+        events=_event_sink(uow, master_key, clock),
+        signer=Ed25519ReportSigner(master_key=master_key, tenant_id=tenant_id),
+        redact=redact,
+        clock=clock,
+        tenant_id=tenant_id,
+    )
+
+
+def audit_report(config: AppConfig, master_key: bytes, ref: str) -> dict[str, Any]:
+    """``supportagent audit report``: the signed report for a trace or case (WP-304).
+
+    Read-only; raises ``NotFound`` (exit 4) when ``ref`` names no case and no trace.
+    """
+    engine = make_engine(config.database.url.get_secret_value())
+    try:
+        service = _audit_report_service(
+            SqlUnitOfWork(engine), master_key, config.tenant.id, SystemClock()
+        )
+        return service.report(ref)
+    finally:
+        engine.dispose()
+
+
+def audit_public_key(config: AppConfig, master_key: bytes) -> tuple[str, str]:
+    """``supportagent audit key``: this instance's public key and its id, for auditors."""
+    signer = Ed25519ReportSigner(master_key=master_key, tenant_id=config.tenant.id)
+    return signer.public_key, signer.key_id
+
+
+def verify_audit_report(report: Mapping[str, object], public_key: str) -> tuple[bool, str]:
+    """``supportagent audit verify``: was ``report`` signed by ``public_key``, unchanged?"""
+    return check_audit_report(report, public_key, verify_signature)
 
 
 def replay_trace(config: AppConfig, master_key: bytes, trace_id: str) -> ReplayView:

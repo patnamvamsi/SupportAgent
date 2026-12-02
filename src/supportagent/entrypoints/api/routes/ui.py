@@ -324,6 +324,8 @@ def case_page(
             can_hand_back=can_hand_back,
             auto=auto,
             can_retract=user.can(Permission.DECIDE_PROPOSAL, scope),
+            can_audit=ctx.audit_report is not None
+            and user.can(Permission.ADMINISTER, anywhere=True),
             outcome=None
             if not labels or not user.can(Permission.RECORD_OUTCOME, scope)
             else {
