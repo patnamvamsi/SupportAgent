@@ -5,8 +5,9 @@ sections: ``## system`` (static) and ``## user`` (the untrusted ticket is
 wrapped in ``<untrusted_ticket>`` tags). The registry:
 
 - picks the highest ``v<N>`` for the slot;
-- escapes untrusted values so a ``</untrusted_ticket>`` in the ticket body
-  cannot close the block early (prompt-injection hardening);
+- escapes untrusted values so a ``</untrusted_ticket>`` (or the closing tag of
+  any ``untrusted_*`` block) in a value cannot close the block early
+  (prompt-injection hardening, WP-303);
 - renders with Jinja2 ``StrictUndefined``: a missing variable is a load
   error, never a silently-empty prompt.
 """
@@ -25,16 +26,16 @@ import jinja2.meta
 from supportagent.domain.errors import ConfigError
 from supportagent.domain.slots import SlotName
 
-# Any spelling a model might read as the closing tag: case and inner
-# whitespace vary (``</UNTRUSTED_TICKET>``, ``< /untrusted_ticket >``).
-_UNTRUSTED_CLOSING_RE = re.compile(r"<\s*/\s*untrusted_ticket\s*>", re.IGNORECASE)
-_UNTRUSTED_CLOSING_ESCAPED = "&lt;/untrusted_ticket&gt;"
+# Any spelling a model might read as the closing tag of any untrusted block
+# (``untrusted_ticket``, ``untrusted_document``, ``untrusted_code`` ...): case and
+# inner whitespace vary (``</UNTRUSTED_TICKET>``, ``< /untrusted_code >``). WP-303.
+_UNTRUSTED_CLOSING_RE = re.compile(r"<\s*/\s*(untrusted_[a-z_]*)\s*>", re.IGNORECASE)
 _VERSION_RE = re.compile(r"v(\d+)\.md")
 
 
 def _escape_untrusted(value: str) -> str:
-    """Escape a closing ``</untrusted_ticket>`` so it cannot close the block."""
-    return _UNTRUSTED_CLOSING_RE.sub(_UNTRUSTED_CLOSING_ESCAPED, value)
+    """Escape any closing ``</untrusted_*>`` so it cannot close its block."""
+    return _UNTRUSTED_CLOSING_RE.sub(lambda m: f"&lt;/{m.group(1).lower()}&gt;", value)
 
 
 @dataclass(frozen=True, slots=True)
