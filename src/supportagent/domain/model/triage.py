@@ -45,6 +45,9 @@ class TriageDecision(DomainModel):
     llm_suggestion: TriageResult | None
     #: ADR-0009: where ``severity`` came from; ``None`` before the LLM ran.
     severity_origin: Literal["source_priority", "llm"] | None = None
+    #: WP-304: what the decision was made with (taxonomy, rules, hypotheses, packs,
+    #: calibration), for the audit report; empty when no classifier ran.
+    versions: dict[str, str] = Field(default_factory=dict)
 
 
 class Linked(DomainModel):

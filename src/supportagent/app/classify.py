@@ -23,6 +23,7 @@ values; bootstrap wires the loaders (WP-011).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Literal
 
 from supportagent.domain.classification import calibrated_score, prefix_match
@@ -73,6 +74,7 @@ class Classifier:
         severity: SeverityStrategy | None = None,
         packs: PackScope | None = None,
         readiness: ReadinessPolicy | None = None,
+        versions: Mapping[str, str] | None = None,
     ) -> None:
         self.rule_set = rule_set
         self.llm = llm
@@ -87,8 +89,16 @@ class Classifier:
         self.packs = packs
         #: WP-O6b: once the system has a readiness report, only ready classes' labels route.
         self.readiness = readiness
+        #: WP-304: stamped on every decision, so an audit report can say what decided it.
+        self.versions = dict(versions or {})
 
-    def decide(self, evt: AlertEvent, case: Case, trace: TraceContext) -> TriageDecision:  # noqa: PLR0911 — one return per ARCH §4 branch
+    def decide(self, evt: AlertEvent, case: Case, trace: TraceContext) -> TriageDecision:
+        decision = self._decide(evt, case, trace)
+        if not self.versions:
+            return decision
+        return decision.model_copy(update={"versions": dict(self.versions)})
+
+    def _decide(self, evt: AlertEvent, case: Case, trace: TraceContext) -> TriageDecision:  # noqa: PLR0911 — one return per ARCH §4 branch
         # 1. unresolved-service: checked first, before the LLM is consulted.
         if case.service is None:
             return safe_default("unresolved-service")

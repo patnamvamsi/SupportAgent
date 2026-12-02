@@ -1,8 +1,9 @@
-"""``/api/v1/cases/{id}``, its hand-back, and ``/api/v1/traces/{trace_id}`` (02 §2)."""
+"""``/api/v1/cases/{id}``, hand-back, ``/api/v1/traces/{trace_id}`` (02 §2) and its audit report."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
+from fastapi.responses import JSONResponse
 
 from supportagent.app.replay import summarize
 from supportagent.app.setup import SessionUser
@@ -64,3 +65,20 @@ def get_trace(
             for e in view.events
         ],
     }
+
+
+_admin = require_permission(Permission.ADMINISTER)
+
+
+@router.get("/traces/{trace_id}/audit")
+def get_audit_report(
+    trace_id: str,
+    _user: SessionUser = Depends(_admin),  # noqa: B008
+    ctx: ApiContext = Depends(context),  # noqa: B008
+) -> Response:
+    """WP-304: the signed audit report of the trace's case (``supportagent audit report``)."""
+    if ctx.audit_report is None:
+        raise NotFound("audit reports aren't wired here")  # noqa: TRY003
+    report = ctx.audit_report(trace_id)
+    name = f"audit-{trace_id}.json".replace('"', "")
+    return JSONResponse(report, headers={"Content-Disposition": f'attachment; filename="{name}"'})
