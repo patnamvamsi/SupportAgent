@@ -161,7 +161,7 @@ class GateService:
             raise DomainValidationError(  # noqa: TRY003 — raised before any DB write
                 f"similar_case_id {cited!r} is not a case of this tenant"
             )
-        if self._case_status(case_id) == "human_owned":
+        if self._case_status(case_id, trace.tenant_id) == "human_owned":
             # 11-wp WP-101 / ARCH §8.2: a human owns the case; the agent stops proposing.
             return Skipped(case_id=case_id, action_kind=spec.kind, reason="human_owned")
 
@@ -244,8 +244,10 @@ class GateService:
                 self._outbox.enqueue(Authorization(policy_grant_id=grant_id), spec, case_id, trace)
                 status = next_status(status, ProposalEvent.OUTBOX_INSERTED)
                 self._uow.connection.execute(
-                    sa.text("UPDATE proposals SET status = :status WHERE id = :id"),
-                    {"status": status.value, "id": proposal_id},
+                    sa.text(
+                        "UPDATE proposals SET status = :status WHERE id = :id AND tenant_id = :t"
+                    ),
+                    {"status": status.value, "id": proposal_id, "t": tenant_id},
                 )
                 self._append_gate_event(
                     tenant_id=tenant_id,
@@ -282,6 +284,7 @@ class GateService:
         approver_id: str,
         *,
         seen_hash: str,
+        tenant_id: str,
         reason: str | None = None,
     ) -> str | None:
         """Record a human approval of a ``pending_approval`` proposal (01 §7.10).
@@ -305,9 +308,9 @@ class GateService:
                 self._uow.connection.execute(
                     sa.text(
                         "SELECT tenant_id, status, payload_hash, trace_id, action_kind "
-                        "FROM proposals WHERE id = :id"
+                        "FROM proposals WHERE id = :id AND tenant_id = :t"
                     ),
-                    {"id": proposal_id},
+                    {"id": proposal_id, "t": tenant_id},
                 )
                 .mappings()
                 .first()
@@ -343,8 +346,8 @@ class GateService:
             approved = next_status(current, ProposalEvent.APPROVED)
             approval_id = self._ids.new(IdPrefix.APPROVAL)
             self._uow.connection.execute(
-                sa.text("UPDATE proposals SET status = :status WHERE id = :id"),
-                {"status": approved.value, "id": proposal_id},
+                sa.text("UPDATE proposals SET status = :status WHERE id = :id AND tenant_id = :t"),
+                {"status": approved.value, "id": proposal_id, "t": tenant_id},
             )
             self._insert_approval(
                 sa.text(
@@ -440,6 +443,7 @@ class GateService:
         approver_id: str,
         *,
         seen_hash: str,
+        tenant_id: str,
         reason: str | None = None,
     ) -> str:
         """Record a human rejection of a ``pending_approval`` proposal (01 §7.10).
@@ -458,9 +462,9 @@ class GateService:
                 self._uow.connection.execute(
                     sa.text(
                         "SELECT tenant_id, status, payload_hash, trace_id "
-                        "FROM proposals WHERE id = :id"
+                        "FROM proposals WHERE id = :id AND tenant_id = :t"
                     ),
-                    {"id": proposal_id},
+                    {"id": proposal_id, "t": tenant_id},
                 )
                 .mappings()
                 .first()
@@ -493,8 +497,8 @@ class GateService:
             rejected = next_status(current, ProposalEvent.REJECTED)
             approval_id = self._ids.new(IdPrefix.APPROVAL)
             self._uow.connection.execute(
-                sa.text("UPDATE proposals SET status = :status WHERE id = :id"),
-                {"status": rejected.value, "id": proposal_id},
+                sa.text("UPDATE proposals SET status = :status WHERE id = :id AND tenant_id = :t"),
+                {"status": rejected.value, "id": proposal_id, "t": tenant_id},
             )
             self._insert_approval(
                 sa.text(
@@ -555,8 +559,10 @@ class GateService:
             for row in rows:
                 proposal_id = str(row["id"])
                 self._uow.connection.execute(
-                    sa.text("UPDATE proposals SET status = :status WHERE id = :id"),
-                    {"status": expired.value, "id": proposal_id},
+                    sa.text(
+                        "UPDATE proposals SET status = :status WHERE id = :id AND tenant_id = :t"
+                    ),
+                    {"status": expired.value, "id": proposal_id, "t": str(row["tenant_id"])},
                 )
                 self._append_gate_event(
                     tenant_id=str(row["tenant_id"]),
@@ -599,10 +605,11 @@ class GateService:
                 is not None
             )
 
-    def _case_status(self, case_id: str) -> str | None:
+    def _case_status(self, case_id: str, tenant_id: str) -> str | None:
         with self._uow:
             row = self._uow.connection.execute(
-                sa.text("SELECT status FROM cases WHERE id = :id"), {"id": case_id}
+                sa.text("SELECT status FROM cases WHERE id = :id AND tenant_id = :t"),
+                {"id": case_id, "t": tenant_id},
             ).first()
         return None if row is None else str(row[0])
 

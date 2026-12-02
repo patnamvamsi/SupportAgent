@@ -77,20 +77,24 @@ class OutboxRepo:
                 raise denied from exc
             raise
 
-    def get(self, outbox_id: str) -> dict[str, Any] | None:
+    def get(self, outbox_id: str, *, tenant_id: str) -> dict[str, Any] | None:
         """Load one outbox row as a mapping, or ``None``."""
         row = (
-            self._uow.connection.execute(sa.select(outbox).where(outbox.c.id == outbox_id))
+            self._uow.connection.execute(
+                sa.select(outbox).where(outbox.c.id == outbox_id, outbox.c.tenant_id == tenant_id)
+            )
             .mappings()
             .first()
         )
         return dict(row) if row is not None else None
 
-    def get_by_key(self, idempotency_key: str) -> dict[str, Any] | None:
+    def get_by_key(self, idempotency_key: str, *, tenant_id: str) -> dict[str, Any] | None:
         """Load the row with a UNIQUE idempotency key, or ``None`` (INV-04)."""
         row = (
             self._uow.connection.execute(
-                sa.select(outbox).where(outbox.c.idempotency_key == idempotency_key)
+                sa.select(outbox).where(
+                    outbox.c.idempotency_key == idempotency_key, outbox.c.tenant_id == tenant_id
+                )
             )
             .mappings()
             .first()
@@ -123,14 +127,14 @@ class OutboxRepo:
             outbox.c.claimed_at_ts <= now_ts - lease_s,
         )
         found = conn.execute(
-            sa.select(outbox.c.id, outbox.c.status, outbox.c.claimed_at_ts)
+            sa.select(outbox.c.id, outbox.c.tenant_id, outbox.c.status, outbox.c.claimed_at_ts)
             .where(sa.or_(pending_due, stale_claim))
             .order_by(outbox.c.id)
             .limit(1)
         ).first()
         if found is None:
             return None
-        row_id, status, claimed_at = found
+        row_id, tenant_id, status, claimed_at = found
         values: dict[str, Any] = {"status": "claimed", "claimed_at_ts": now_ts}
         if status == "claimed":
             values["attempts"] = outbox.c.attempts + 1
@@ -142,13 +146,18 @@ class OutboxRepo:
         )
         result = conn.execute(
             sa.update(outbox)
-            .where(outbox.c.id == row_id, outbox.c.status == status, claimed_match)
+            .where(
+                outbox.c.id == row_id,
+                outbox.c.tenant_id == tenant_id,
+                outbox.c.status == status,
+                claimed_match,
+            )
             .values(**values)
             .execution_options(preserve_rowcount=True)
         )
         if int(result.rowcount) != 1:
             return None
-        return self.get(row_id)
+        return self.get(row_id, tenant_id=tenant_id)
 
     def mark_done(
         self, outbox_id: str, *, claimed_at_ts: int, external_ref: str | None, now_ts: int

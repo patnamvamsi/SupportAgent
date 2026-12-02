@@ -646,10 +646,11 @@ class SetupService:
                 sa.text(
                     "UPDATE policy_grants SET status = 'approved', granted_by = :by, "
                     "granted_at_ts = :now, valid_to_ts = :valid_to "
-                    "WHERE id = :id AND status = 'requested'"
+                    "WHERE id = :id AND tenant_id = :t AND status = 'requested'"
                 ),
                 {
                     "id": grant_id,
+                    "t": self._tenant,
                     "by": approver_id,
                     "now": now_ts,
                     "valid_to": now_ts + int(validity.total_seconds()),

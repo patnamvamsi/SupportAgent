@@ -32,7 +32,10 @@ def test_user_save_refreshes_profile_keeps_created_ts(db: Engine, uow: SqlUnitOf
         uow.commit()
 
     with uow:
-        assert repo.get("sub-1") == _user(name="Alice B", email="ab@acme.test", is_active=False)
+        assert repo.get("sub-1", tenant_id="t_1") == _user(
+            name="Alice B", email="ab@acme.test", is_active=False
+        )
+        assert repo.get("sub-1", tenant_id="another") is None, "another tenant's user isn't found"
     with db.connect() as conn:
         created = conn.execute(text("SELECT created_ts FROM users WHERE id = 'sub-1'")).scalar_one()
     assert created == 100, "created_ts is set once"

@@ -43,11 +43,11 @@ class AlertRepo:
         }
         self._uow.connection.execute(sa.insert(alerts).values(**values))
 
-    def list_for_case(self, case_id: str) -> list[dict[str, Any]]:
+    def list_for_case(self, case_id: str, *, tenant_id: str) -> list[dict[str, Any]]:
         """All ingest rows for a case, oldest first."""
         rows = self._uow.connection.execute(
             sa.select(alerts)
-            .where(alerts.c.case_id == case_id)
+            .where(alerts.c.case_id == case_id, alerts.c.tenant_id == tenant_id)
             .order_by(alerts.c.received_ts, alerts.c.id)
         ).mappings()
         return [dict(row) for row in rows]

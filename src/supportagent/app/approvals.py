@@ -59,11 +59,23 @@ class _UoW(Protocol):
 
 class _Gate(Protocol):
     def approve(
-        self, proposal_id: str, approver_id: str, *, seen_hash: str, reason: str | None = None
+        self,
+        proposal_id: str,
+        approver_id: str,
+        *,
+        seen_hash: str,
+        tenant_id: str,
+        reason: str | None = None,
     ) -> str | None: ...
 
     def reject(
-        self, proposal_id: str, approver_id: str, *, seen_hash: str, reason: str | None = None
+        self,
+        proposal_id: str,
+        approver_id: str,
+        *,
+        seen_hash: str,
+        tenant_id: str,
+        reason: str | None = None,
     ) -> str: ...
 
     def submit(self, case_id: str, spec: ActionSpec, trace: TraceContext) -> Proposal | Skipped: ...
@@ -129,7 +141,7 @@ class ApprovalService:
             spec, case_id, trace_id = self._spec_for(proposal_id)
             _require_scope(grants, spec.target.service)
             approval_id = self._gate.approve(
-                proposal_id, approver_id, seen_hash=seen_hash, reason=reason
+                proposal_id, approver_id, seen_hash=seen_hash, tenant_id=self._tenant, reason=reason
             )
             if approval_id is None:  # ADR-0027: the first of two people signed
                 self._uow.commit()
@@ -166,7 +178,11 @@ class ApprovalService:
             spec, _, _ = self._spec_for(proposal_id)  # tenant-scoped existence check
             _require_scope(grants, spec.target.service)
             approval_id = self._gate.reject(
-                proposal_id, approver_id, seen_hash=seen_hash, reason=reason.strip()
+                proposal_id,
+                approver_id,
+                seen_hash=seen_hash,
+                tenant_id=self._tenant,
+                reason=reason.strip(),
             )
             self._record(proposal_id, approver_id, "rejected", reason.strip())
             if spec.kind is ActionKind.COMMS_PLAN:
@@ -184,7 +200,8 @@ class ApprovalService:
             spec, case_id, trace_id = self._spec_for(proposal_id)
             _require_scope(grants, spec.target.service)
             status = self._uow.connection.execute(
-                sa.text("SELECT status FROM proposals WHERE id = :id"), {"id": proposal_id}
+                sa.text("SELECT status FROM proposals WHERE id = :id AND tenant_id = :t"),
+                {"id": proposal_id, "t": self._tenant},
             ).scalar_one()
             if status != "executed":
                 raise DomainValidationError(  # noqa: TRY003

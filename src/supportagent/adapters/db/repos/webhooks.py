@@ -45,10 +45,10 @@ class WebhookInbox:
             (str(r[0]), self._cipher.decrypt(tenant_id, bytes(r[1])).decode("utf-8")) for r in rows
         ]
 
-    def mark(self, item_id: str, *, now_ts: int, error: str | None = None) -> None:
+    def mark(self, item_id: str, *, tenant_id: str, now_ts: int, error: str | None = None) -> None:
         self._uow.connection.execute(
             sa.update(webhook_inbox)
-            .where(webhook_inbox.c.id == item_id)
+            .where(webhook_inbox.c.id == item_id, webhook_inbox.c.tenant_id == tenant_id)
             .values(processed_ts=now_ts, error=error)
         )
 

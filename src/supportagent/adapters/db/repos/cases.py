@@ -97,10 +97,12 @@ class CaseRepo:
         }
         self._uow.connection.execute(sa.insert(cases).values(**values))
 
-    def get(self, case_id: str) -> dict[str, Any] | None:
+    def get(self, case_id: str, *, tenant_id: str) -> dict[str, Any] | None:
         """Load one case row as a mapping, or ``None``."""
         row = (
-            self._uow.connection.execute(sa.select(cases).where(cases.c.id == case_id))
+            self._uow.connection.execute(
+                sa.select(cases).where(cases.c.id == case_id, cases.c.tenant_id == tenant_id)
+            )
             .mappings()
             .first()
         )
@@ -174,6 +176,7 @@ class CaseRepo:
         self,
         *,
         case_id: str,
+        tenant_id: str,
         service: str | None,
         severity: str | None,
         classification: str | None,
@@ -194,7 +197,7 @@ class CaseRepo:
         """
         self._uow.connection.execute(
             sa.update(cases)
-            .where(cases.c.id == case_id)
+            .where(cases.c.id == case_id, cases.c.tenant_id == tenant_id)
             .values(
                 service=service,
                 severity=severity,

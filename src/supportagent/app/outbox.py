@@ -101,9 +101,9 @@ class _UoW(Protocol):
 class _OutboxRepo(Protocol):
     """The outbox write surface the executor needs (thin, trigger-safe)."""
 
-    def get(self, outbox_id: str) -> dict[str, Any] | None: ...
+    def get(self, outbox_id: str, *, tenant_id: str) -> dict[str, Any] | None: ...
 
-    def get_by_key(self, idempotency_key: str) -> dict[str, Any] | None: ...
+    def get_by_key(self, idempotency_key: str, *, tenant_id: str) -> dict[str, Any] | None: ...
 
     def insert(  # noqa: PLR0913
         self,
@@ -245,7 +245,7 @@ class OutboxWriter:
         ph = payload_hash(spec.payload)
         key = authorization.idempotency_key(spec=spec, case_id=case_id, payload_hash=ph)
         with self._uow:
-            existing = self._repo.get_by_key(key)
+            existing = self._repo.get_by_key(key, tenant_id=trace.tenant_id)
         if existing is not None:
             return _to_row(existing)
 
@@ -268,7 +268,7 @@ class OutboxWriter:
             self._uow.commit()
 
         with self._uow:
-            row = self._repo.get(outbox_id)
+            row = self._repo.get(outbox_id, tenant_id=trace.tenant_id)
         if row is None:  # pragma: no cover — just committed; defensive only
             raise NotFound(f"outbox row {outbox_id} vanished after insert")  # noqa: TRY003
         return _to_row(row)
@@ -469,7 +469,7 @@ class OutboxExecutor:
                 self._uow.commit()
                 return _Claim(row=row, kind=kind, handler=handler, payload=payload, table=None,
                               external_id=None, token=token)  # fmt: skip
-            case = self._case(row["case_id"])
+            case = self._case(row["case_id"], str(row["tenant_id"]))
             if case is None or not case.get("external_table") or not case.get("external_id"):
                 return self._abort(row, token, now, "case has no external target")
             try:
@@ -524,7 +524,7 @@ class OutboxExecutor:
             ):
                 return self._lost(claim, now)
             self._crash("after_mark_done")
-            self._mark_comms(claim.outbox_id, "sent", now_ts)
+            self._mark_comms(claim.outbox_id, "sent", now_ts, str(claim.row["tenant_id"]))
             self._emit(
                 claim.row, EventKind.SEND, now, {"phase": status, "external_ref": external_ref}
             )
@@ -576,8 +576,8 @@ class OutboxExecutor:
                 consume_attempt=consume_attempt,
             ):
                 return self._lost(claim, now)
-            self._safe_default(claim.row["case_id"])
-            self._mark_comms(claim.outbox_id, "failed", None)
+            self._safe_default(claim.row["case_id"], str(claim.row["tenant_id"]))
+            self._mark_comms(claim.outbox_id, "failed", None, str(claim.row["tenant_id"]))
             self._emit(
                 claim.row, EventKind.SEND, now, {"phase": "failed", "error": error}, status="error"
             )
@@ -586,14 +586,16 @@ class OutboxExecutor:
             outbox_id=claim.outbox_id, status="failed", attempts=attempts, error=error
         )
 
-    def _mark_comms(self, outbox_id: str, status: str, sent_at_ts: int | None) -> None:
+    def _mark_comms(
+        self, outbox_id: str, status: str, sent_at_ts: int | None, tenant_id: str
+    ) -> None:
         """BL-034: a customer update's ``comms`` row follows its outbox outcome (ARCH §6.3)."""
         self._uow.connection.execute(
             sa.text(
                 "UPDATE comms SET status = :s, sent_at_ts = :ts "
-                "WHERE outbox_id = :id AND status = 'queued'"
+                "WHERE outbox_id = :id AND tenant_id = :t AND status = 'queued'"
             ),
-            {"s": status, "ts": sent_at_ts, "id": outbox_id},
+            {"s": status, "ts": sent_at_ts, "id": outbox_id, "t": tenant_id},
         )
 
     def _lost(self, claim: _Claim, now: datetime) -> ExecResult:
@@ -604,9 +606,9 @@ class OutboxExecutor:
 
     # --- internals ----------------------------------------------------------
 
-    def _safe_default(self, case_id: str) -> None:
+    def _safe_default(self, case_id: str, tenant_id: str) -> None:
         """On final failure, move an active case to ``human_owned`` (ARCH §6.2)."""
-        case = self._case(case_id)
+        case = self._case(case_id, tenant_id)
         if case is None:
             return
         cur = case.get("status")
@@ -623,15 +625,20 @@ class OutboxExecutor:
         if new is not CaseStatus.HUMAN_OWNED:
             return
         self._uow.connection.execute(
-            sa.text("UPDATE cases SET status = :new WHERE id = :id AND status = :cur"),
-            {"new": new.value, "id": case_id, "cur": cur},
+            sa.text(
+                "UPDATE cases SET status = :new WHERE id = :id AND tenant_id = :t AND status = :cur"
+            ),
+            {"new": new.value, "id": case_id, "t": tenant_id, "cur": cur},
         )
 
-    def _case(self, case_id: str) -> dict[str, Any] | None:
+    def _case(self, case_id: str, tenant_id: str) -> dict[str, Any] | None:
         row = (
             self._uow.connection.execute(
-                sa.text("SELECT status, external_table, external_id FROM cases WHERE id = :id"),
-                {"id": case_id},
+                sa.text(
+                    "SELECT status, external_table, external_id FROM cases "
+                    "WHERE id = :id AND tenant_id = :t"
+                ),
+                {"id": case_id, "t": tenant_id},
             )
             .mappings()
             .first()

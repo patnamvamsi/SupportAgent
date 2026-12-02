@@ -99,7 +99,7 @@ class _UoW(Protocol):
 class TriageCaseRepo(Protocol):
     """The case repository ``TriageService`` reads and updates (01 §7)."""
 
-    def get(self, case_id: str) -> dict[str, object] | None: ...
+    def get(self, case_id: str, *, tenant_id: str) -> dict[str, object] | None: ...
 
     def upsert_by_fingerprint(  # noqa: PLR0913 — mirrors the 01 §7.3 repo signature
         self,
@@ -116,6 +116,7 @@ class TriageCaseRepo(Protocol):
         self,
         *,
         case_id: str,
+        tenant_id: str,
         service: str | None,
         severity: str | None,
         classification: str | None,
@@ -317,7 +318,7 @@ class TriageService:
             if upsert.created:
                 status = CaseStatus.OPEN.value
             else:
-                row = self._case_repo.get(case_id)
+                row = self._case_repo.get(case_id, tenant_id=evt.tenant_id)
                 if row is None or not severity_escalated(evt, row):
                     self._uow.commit()
                     return Linked(case_id=case_id)
@@ -348,6 +349,7 @@ class TriageService:
                 status = next_status(CaseStatus.OPEN, event).value
             self._case_repo.update(
                 case_id=case_id,
+                tenant_id=evt.tenant_id,
                 service=service,
                 severity=evt.severity_hint.value if evt.severity_hint is not None else None,
                 classification=decision.classification,
@@ -499,17 +501,20 @@ class TriageService:
         conn = self._uow.connection
         rows = conn.execute(
             sa.text(
-                "SELECT id, status FROM proposals WHERE case_id = :c "
+                "SELECT id, status FROM proposals WHERE case_id = :c AND tenant_id = :t "
                 "AND status IN ('pending_approval', 'approved')"
             ),
-            {"c": case_id},
+            {"c": case_id, "t": root.tenant_id},
         ).all()
         out: list[str] = []
         for proposal_id, current in rows:
             to = next_proposal_status(ProposalStatus(current), ProposalEvent.CASE_RETRIAGED)
             conn.execute(
-                sa.text("UPDATE proposals SET status = :to WHERE id = :id AND status = :from"),
-                {"to": to.value, "id": proposal_id, "from": current},
+                sa.text(
+                    "UPDATE proposals SET status = :to "
+                    "WHERE id = :id AND tenant_id = :t AND status = :from"
+                ),
+                {"to": to.value, "id": proposal_id, "t": root.tenant_id, "from": current},
             )
             self._emit(
                 root,

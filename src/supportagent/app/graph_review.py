@@ -194,8 +194,11 @@ class GraphReview:
             gone = [i for i in existing if i not in seen]
             for gid in gone:
                 conn.execute(
-                    sa.text("UPDATE graph_facts SET present = 0, updated_ts = :now WHERE id = :id"),
-                    {"id": gid, "now": now},
+                    sa.text(
+                        "UPDATE graph_facts SET present = 0, updated_ts = :now "
+                        "WHERE id = :id AND tenant_id = :t"
+                    ),
+                    {"id": gid, "now": now, "t": self._tenant},
                 )
             counts["gone"] = len(gone)
             for question in built.graph.questions:
@@ -386,9 +389,9 @@ class GraphReview:
                 sa.text(
                     "UPDATE graph_questions SET status = 'resolved', choice = :c, resolved_by = "
                     ":a, "
-                    "resolved_ts = :now WHERE id = :id"
+                    "resolved_ts = :now WHERE id = :id AND tenant_id = :t"
                 ),
-                {"c": choice, "a": actor, "now": now, "id": question_id},
+                {"c": choice, "a": actor, "now": now, "id": question_id, "t": self._tenant},
             )
             edge = options[choice].get("edge")
             if edge:
@@ -396,7 +399,8 @@ class GraphReview:
                 fid = fact_id("edge", src, kind, dst)
                 sources = json.dumps([{"ref": f"review:{actor}", "url": None, "quote": None}])
                 exists = conn.execute(
-                    sa.text("SELECT 1 FROM graph_facts WHERE id = :id"), {"id": fid}
+                    sa.text("SELECT 1 FROM graph_facts WHERE id = :id AND tenant_id = :t"),
+                    {"id": fid, "t": self._tenant},
                 ).first()
                 if exists is None:
                     conn.execute(
@@ -423,9 +427,9 @@ class GraphReview:
                         sa.text(
                             "UPDATE graph_facts SET status = 'confirmed', present = 1, "
                             "reviewed_by = :a, "
-                            "reviewed_ts = :now WHERE id = :id"
+                            "reviewed_ts = :now WHERE id = :id AND tenant_id = :t"
                         ),
-                        {"id": fid, "a": actor, "now": now},
+                        {"id": fid, "a": actor, "now": now, "t": self._tenant},
                     )
             if self._audit is not None:
                 self._audit.record(

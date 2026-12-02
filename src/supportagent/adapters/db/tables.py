@@ -422,8 +422,9 @@ kb_docs = sa.Table(
 graph_facts = sa.Table(
     "graph_facts",
     metadata,
+    # 0031 (WP-305): the id is a content hash, unique per tenant.
     sa.Column("id", sa.Text, primary_key=True),
-    sa.Column("tenant_id", sa.Text, nullable=False),
+    sa.Column("tenant_id", sa.Text, primary_key=True),
     sa.Column("fact", sa.Text, nullable=False),
     sa.Column("src", sa.Text, nullable=False),
     sa.Column("kind", sa.Text, nullable=False),
@@ -445,8 +446,9 @@ graph_facts = sa.Table(
 graph_questions = sa.Table(
     "graph_questions",
     metadata,
+    # 0031 (WP-305): the id is a content hash, unique per tenant.
     sa.Column("id", sa.Text, primary_key=True),
-    sa.Column("tenant_id", sa.Text, nullable=False),
+    sa.Column("tenant_id", sa.Text, primary_key=True),
     sa.Column("about", sa.Text, nullable=False),
     sa.Column("detail", sa.Text, nullable=False),
     sa.Column("sources_json", sa.Text, nullable=False),
@@ -463,8 +465,9 @@ graph_questions = sa.Table(
 onboarding_requests = sa.Table(
     "onboarding_requests",
     metadata,
+    # 0031 (WP-305): the id is a content hash, unique per tenant.
     sa.Column("id", sa.Text, primary_key=True),
-    sa.Column("tenant_id", sa.Text, nullable=False),
+    sa.Column("tenant_id", sa.Text, primary_key=True),
     sa.Column("plugin", sa.Text, nullable=False),
     sa.Column("access", sa.Text, nullable=False),
     sa.Column("target", sa.Text, nullable=False),

@@ -62,21 +62,27 @@ class CommsPlanRepo:
             )
         )
 
-    def get(self, plan_id: str) -> dict[str, Any] | None:
+    def get(self, plan_id: str, *, tenant_id: str) -> dict[str, Any] | None:
         """Load one comms-plan row as a mapping, or ``None``."""
         row = (
-            self._uow.connection.execute(sa.select(comms_plans).where(comms_plans.c.id == plan_id))
+            self._uow.connection.execute(
+                sa.select(comms_plans).where(
+                    comms_plans.c.id == plan_id, comms_plans.c.tenant_id == tenant_id
+                )
+            )
             .mappings()
             .first()
         )
         return dict(row) if row is not None else None
 
-    def set_status(self, plan_id: str, status: str) -> None:
+    def set_status(self, plan_id: str, status: str, *, tenant_id: str) -> None:
         """Transition a plan's status (e.g. ``revoked``); the CHECK constraint
         validates the literal, and the INV-01 trigger blocks a revoked plan from
         backing an outbox row (10-wp WP-005)."""
         self._uow.connection.execute(
-            sa.update(comms_plans).where(comms_plans.c.id == plan_id).values(status=status)
+            sa.update(comms_plans)
+            .where(comms_plans.c.id == plan_id, comms_plans.c.tenant_id == tenant_id)
+            .values(status=status)
         )
 
 

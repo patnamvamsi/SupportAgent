@@ -254,8 +254,10 @@ class RunbookSteps:
         executed = int(row["done_at_ts"])
         if row["executed_ts"] is None:
             self._uow.connection.execute(
-                sa.text("UPDATE runbook_steps SET executed_ts = :e WHERE id = :id"),
-                {"e": executed, "id": row["id"]},
+                sa.text(
+                    "UPDATE runbook_steps SET executed_ts = :e WHERE id = :id AND tenant_id = :t"
+                ),
+                {"e": executed, "id": row["id"], "t": self._tenant},
             )
         payload = json.loads(row["payload_json"])
         held, why = check
@@ -371,9 +373,15 @@ class RunbookSteps:
         self._uow.connection.execute(
             sa.text(
                 "UPDATE runbook_steps SET status = :s, reason = :r, decided_ts = :ts "
-                "WHERE id = :id AND status = 'proposed'"
+                "WHERE id = :id AND tenant_id = :t AND status = 'proposed'"
             ),
-            {"s": status, "r": reason, "ts": int(self._clock.now().timestamp()), "id": row["id"]},
+            {
+                "s": status,
+                "r": reason,
+                "ts": int(self._clock.now().timestamp()),
+                "id": row["id"],
+                "t": self._tenant,
+            },
         )
         trace = TraceContext(
             self._tenant, str(row["trace_id"]), f"runbook_{row['sop_doc']}_{row['step_id']}"
@@ -388,8 +396,10 @@ class RunbookSteps:
         except (DomainValidationError, ValueError):
             return
         self._uow.connection.execute(
-            sa.text("UPDATE cases SET status = :s WHERE id = :id AND status = :cur"),
-            {"s": after.value, "id": row["case_id"], "cur": row["case_status"]},
+            sa.text(
+                "UPDATE cases SET status = :s WHERE id = :id AND tenant_id = :t AND status = :cur"
+            ),
+            {"s": after.value, "id": row["case_id"], "t": self._tenant, "cur": row["case_status"]},
         )
 
     def _note(

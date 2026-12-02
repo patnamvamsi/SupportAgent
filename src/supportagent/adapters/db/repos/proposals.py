@@ -61,22 +61,30 @@ class ProposalRepo:
             )
         )
 
-    def get(self, proposal_id: str) -> dict[str, Any] | None:
+    def get(self, proposal_id: str, *, tenant_id: str) -> dict[str, Any] | None:
         """Load one proposal row as a mapping, or ``None``."""
         row = (
-            self._uow.connection.execute(sa.select(proposals).where(proposals.c.id == proposal_id))
+            self._uow.connection.execute(
+                sa.select(proposals).where(
+                    proposals.c.id == proposal_id, proposals.c.tenant_id == tenant_id
+                )
+            )
             .mappings()
             .first()
         )
         return dict(row) if row is not None else None
 
-    def set_status(self, proposal_id: str, status: str) -> int:
+    def set_status(self, proposal_id: str, status: str, *, tenant_id: str) -> int:
         """CAS the proposal ``status``; returns the rowcount (0 == lost the
         optimistic-concurrency race). The caller raises ``ConcurrencyConflict``
         when the rowcount is 0 (10-wp WP-005 ``approve``)."""
         return self._uow.connection.execute(
             sa.update(proposals)
-            .where(proposals.c.id == proposal_id, proposals.c.status == "pending_approval")
+            .where(
+                proposals.c.id == proposal_id,
+                proposals.c.tenant_id == tenant_id,
+                proposals.c.status == "pending_approval",
+            )
             .values(status=status)
         ).rowcount
 

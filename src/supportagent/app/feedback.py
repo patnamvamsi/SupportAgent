@@ -296,7 +296,7 @@ class FeedbackService:
         conn.execute(
             sa.text(
                 "UPDATE shadow_records SET human_classification = :hc, human_severity = :hs, "
-                "human_first_action_ts = :ft, agreement = :ag WHERE id = :id"
+                "human_first_action_ts = :ft, agreement = :ag WHERE id = :id AND tenant_id = :t"
             ),
             {
                 "hc": human_class,
@@ -304,6 +304,7 @@ class FeedbackService:
                 "ft": first_ts,
                 "ag": None if agreed is None else int(agreed),
                 "id": shadow["id"],
+                "t": self._tenant,
             },
         )
 
@@ -375,7 +376,8 @@ class FeedbackService:
             },
         )
         trace = self._uow.connection.execute(
-            sa.text("SELECT trace_id FROM cases WHERE id = :c"), {"c": case_id}
+            sa.text("SELECT trace_id FROM cases WHERE id = :c AND tenant_id = :t"),
+            {"c": case_id, "t": self._tenant},
         ).scalar_one()
         event_id = self._ids.new(IdPrefix.EVENT)
         self._events.append(

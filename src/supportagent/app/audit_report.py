@@ -201,9 +201,10 @@ class AuditReportService:
                 for a in conn.execute(
                     sa.text(
                         "SELECT approver_id, status, payload_hash, reason, approved_at_ts, "
-                        "trace_id FROM approvals WHERE proposal_id = :p ORDER BY approved_at_ts"
+                        "trace_id FROM approvals WHERE proposal_id = :p AND tenant_id = :t "
+                        "ORDER BY approved_at_ts"
                     ),
-                    {"p": pid},
+                    {"p": pid, "t": self._tenant},
                 ).mappings()
             ]
             signatures = [
@@ -215,18 +216,18 @@ class AuditReportService:
                 for s in conn.execute(
                     sa.text(
                         "SELECT approver_id, payload_hash, signed_ts FROM approval_signatures "
-                        "WHERE proposal_id = :p ORDER BY signed_ts"
+                        "WHERE proposal_id = :p AND tenant_id = :t ORDER BY signed_ts"
                     ),
-                    {"p": pid},
+                    {"p": pid, "t": self._tenant},
                 ).mappings()
             ]
             step = (
                 conn.execute(
                     sa.text(
                         "SELECT sop_doc, sop_hash, step_id, status, reason, executed_ts, "
-                        "decided_ts FROM runbook_steps WHERE proposal_id = :p"
+                        "decided_ts FROM runbook_steps WHERE proposal_id = :p AND tenant_id = :t"
                     ),
-                    {"p": pid},
+                    {"p": pid, "t": self._tenant},
                 )
                 .mappings()
                 .first()
@@ -272,18 +273,18 @@ class AuditReportService:
                 "SELECT o.id, o.status, o.attempts, o.external_ref, o.last_error, o.done_at_ts, "
                 "o.payload_hash, o.trace_id, o.approval_id, o.policy_grant_id, o.comms_plan_id "
                 "FROM outbox o JOIN approvals a ON a.id = o.approval_id "
-                "WHERE a.proposal_id = :p "
+                "WHERE a.proposal_id = :p AND o.tenant_id = :t "
                 "UNION SELECT o.id, o.status, o.attempts, o.external_ref, o.last_error, "
                 "o.done_at_ts, o.payload_hash, o.trace_id, o.approval_id, o.policy_grant_id, "
                 "o.comms_plan_id FROM outbox o JOIN proposals p ON p.case_id = o.case_id "
-                "AND p.payload_hash = o.payload_hash WHERE p.id = :p "
+                "AND p.payload_hash = o.payload_hash WHERE p.id = :p AND o.tenant_id = :t "
                 "AND o.approval_id IS NULL "
                 "UNION SELECT o.id, o.status, o.attempts, o.external_ref, o.last_error, "
                 "o.done_at_ts, o.payload_hash, o.trace_id, o.approval_id, o.policy_grant_id, "
                 "o.comms_plan_id FROM outbox o JOIN comms_plans cp ON cp.id = o.comms_plan_id "
-                "WHERE cp.proposal_id = :p ORDER BY 1"
+                "WHERE cp.proposal_id = :p AND o.tenant_id = :t ORDER BY 1"
             ),
-            {"p": proposal_id},
+            {"p": proposal_id, "t": self._tenant},
         ).mappings()
         out = []
         for row in rows:
@@ -313,9 +314,10 @@ class AuditReportService:
             conn.execute(
                 sa.text(
                     "SELECT id, action_kind, scope, status, requested_by, granted_by, "
-                    "granted_at_ts, valid_to_ts, conditions_json FROM policy_grants WHERE id = :g"
+                    "granted_at_ts, valid_to_ts, conditions_json FROM policy_grants "
+                    "WHERE id = :g AND tenant_id = :t"
                 ),
-                {"g": grant_id},
+                {"g": grant_id, "t": self._tenant},
             )
             .mappings()
             .first()

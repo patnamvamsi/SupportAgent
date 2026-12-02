@@ -38,10 +38,12 @@ class UserRepo:
             )
         )
 
-    def get(self, user_id: str) -> User | None:
+    def get(self, user_id: str, *, tenant_id: str) -> User | None:
         """Load one user by id, or ``None``."""
         row = (
-            self._uow.connection.execute(sa.select(users).where(users.c.id == user_id))
+            self._uow.connection.execute(
+                sa.select(users).where(users.c.id == user_id, users.c.tenant_id == tenant_id)
+            )
             .mappings()
             .first()
         )
