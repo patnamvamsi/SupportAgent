@@ -46,6 +46,10 @@ from supportagent.ports.signing import ReportSigner
 #: The credentials ``control bind`` and ``bind-record`` store (ADR-0027 §4).
 _CONTROL = "control:"
 _ACCESS = frozenset({"access_decided", "access_verified", "access_unbound"})
+_CASE = (
+    "SELECT id, origin, service, classification, severity, status, opened_ts, resolved_ts, "
+    "trace_id, decision_json, external_id FROM cases WHERE tenant_id = :t AND "
+)
 
 
 class _UoW(Protocol):
@@ -137,15 +141,9 @@ class AuditReportService:
     # -- the case -------------------------------------------------------------------------
 
     def _case(self, conn: sa.Connection, ref: str) -> dict[str, Any] | None:
-        cols = (
-            "id, origin, service, classification, severity, status, opened_ts, resolved_ts, "
-            "trace_id, decision_json, external_id"
-        )
         row = (
             conn.execute(
-                sa.text(
-                    f"SELECT {cols} FROM cases WHERE tenant_id = :t AND (id = :r OR trace_id = :r)"  # noqa: S608 — fixed columns
-                ),
+                sa.text(_CASE + "(id = :r OR trace_id = :r)"),
                 {"t": self._tenant, "r": ref},
             )
             .mappings()
@@ -165,7 +163,7 @@ class AuditReportService:
                 return None
             row = (
                 conn.execute(
-                    sa.text(f"SELECT {cols} FROM cases WHERE tenant_id = :t AND id = :r"),  # noqa: S608
+                    sa.text(_CASE + "id = :r"),
                     {"t": self._tenant, "r": found},
                 )
                 .mappings()
