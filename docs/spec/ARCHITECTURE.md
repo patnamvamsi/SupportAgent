@@ -1018,3 +1018,4 @@ These ADRs added subsystems after the v0.0 freeze. Where a row says "ADR", the A
 | [0025](../adr/0025-admin-ui-evidence-room.md) | The admin UI stays server-rendered, with a vendored 3D explorer | §16 |
 | [0026](../adr/0026-git-history-with-dulwich.md) | Git history read read-only with dulwich: recent changes to the lines involved, and cases linked by a shared change | §5.6, §17 (C3) |
 | [0027](../adr/0027-recovery-runbooks-and-write-actions.md) | Recovery steps recorded with a ticketless outcome; recovery runbooks distilled from 3 real recurrences; the first write actions (container restart, stop, start; a single-row update), each under a credential proven to be exactly its scope | §8.3, §10, §6.2, §12.2 |
+| [0028](../adr/0028-signed-audit-reports.md) | Signed audit reports: any trace gives its case's decisions, approvals, sends, steps, credentials and versions, redacted and Ed25519-signed with a key derived from the master key | §8.3, §12 |
