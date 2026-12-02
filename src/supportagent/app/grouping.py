@@ -73,8 +73,8 @@ class GroupingService:
         with self._uow:
             conn = self._uow.connection
             conn.execute(
-                sa.text("UPDATE cases SET source = :src WHERE id = :id"),
-                {"src": source, "id": case_id},
+                sa.text("UPDATE cases SET source = :src WHERE id = :id AND tenant_id = :t"),
+                {"src": source, "id": case_id, "t": self._tenant},
             )
             groups = self._open_groups(conn, since_ts=now_ts - WINDOW_S)
             recent = int(
@@ -101,7 +101,7 @@ class GroupingService:
                     decision,
                     group.id,
                     group.lead_case_id,
-                    self._decision_of(conn, group.lead_case_id),
+                    self._decision_of(conn, group.lead_case_id, self._tenant),
                 )
             if decision.action == "open":
                 group_id = self._ids.new(IdPrefix.GROUP)
@@ -125,8 +125,11 @@ class GroupingService:
             for group in self._open_groups(conn, since_ts=None):
                 if should_close(group, now_ts):
                     conn.execute(
-                        sa.text("UPDATE case_groups SET closed_ts = :ts WHERE id = :id"),
-                        {"ts": now_ts, "id": group.id},
+                        sa.text(
+                            "UPDATE case_groups SET closed_ts = :ts "
+                            "WHERE id = :id AND tenant_id = :t"
+                        ),
+                        {"ts": now_ts, "id": group.id, "t": self._tenant},
                     )
                     closed += 1
             self._uow.commit()
@@ -136,11 +139,15 @@ class GroupingService:
 
     def _link(self, conn: sa.Connection, case_id: str, group_id: str) -> None:
         conn.execute(
-            sa.text("UPDATE cases SET group_id = :g WHERE id = :id"), {"g": group_id, "id": case_id}
+            sa.text("UPDATE cases SET group_id = :g WHERE id = :id AND tenant_id = :t"),
+            {"g": group_id, "id": case_id, "t": self._tenant},
         )
         conn.execute(
-            sa.text("UPDATE case_groups SET member_count = member_count + 1 WHERE id = :g"),
-            {"g": group_id},
+            sa.text(
+                "UPDATE case_groups SET member_count = member_count + 1 "
+                "WHERE id = :g AND tenant_id = :t"
+            ),
+            {"g": group_id, "t": self._tenant},
         )
 
     def _open_groups(self, conn: sa.Connection, *, since_ts: int | None) -> list[OpenGroup]:
@@ -155,9 +162,9 @@ class GroupingService:
                 conn.execute(
                     sa.text(
                         "SELECT id, service, source, status, opened_ts FROM cases "
-                        "WHERE group_id = :g ORDER BY opened_ts, id"
+                        "WHERE group_id = :g AND tenant_id = :t ORDER BY opened_ts, id"
                     ),
-                    {"g": gid},
+                    {"g": gid, "t": self._tenant},
                 )
                 .mappings()
                 .all()
@@ -183,9 +190,10 @@ class GroupingService:
         return groups
 
     @staticmethod
-    def _decision_of(conn: sa.Connection, case_id: str) -> dict[str, object] | None:
+    def _decision_of(conn: sa.Connection, case_id: str, tenant_id: str) -> dict[str, object] | None:
         raw = conn.execute(
-            sa.text("SELECT decision_json FROM cases WHERE id = :id"), {"id": case_id}
+            sa.text("SELECT decision_json FROM cases WHERE id = :id AND tenant_id = :t"),
+            {"id": case_id, "t": tenant_id},
         ).scalar()
         return json.loads(raw) if raw else None
 

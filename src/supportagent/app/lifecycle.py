@@ -348,9 +348,9 @@ class LifecycleService:
             conn.execute(
                 sa.text(
                     "UPDATE proposals SET status = :to "
-                    "WHERE id = :id AND status = 'pending_approval'"
+                    "WHERE id = :id AND tenant_id = :t AND status = 'pending_approval'"
                 ),
-                {"to": _SUPERSEDED.value, "id": proposal_id},
+                {"to": _SUPERSEDED.value, "id": proposal_id, "t": self._tenant},
             )
             self._emit(
                 case,

@@ -88,7 +88,9 @@ class _Inbox(Protocol):
 
     def pending(self, tenant_id: str, *, limit: int) -> list[tuple[str, str]]: ...
 
-    def mark(self, item_id: str, *, now_ts: int, error: str | None = None) -> None: ...
+    def mark(
+        self, item_id: str, *, tenant_id: str, now_ts: int, error: str | None = None
+    ) -> None: ...
 
 
 class _Runner(Protocol):
@@ -362,7 +364,9 @@ class WebhookDrainer:
                 _log.exception("webhook delivery %s failed; retrying next run", item_id)
                 break
             with self._uow:
-                self._inbox.mark(item_id, now_ts=int(self._clock.now().timestamp()))
+                self._inbox.mark(
+                    item_id, tenant_id=self._tenant, now_ts=int(self._clock.now().timestamp())
+                )
                 self._uow.commit()
             done += 1
         return done

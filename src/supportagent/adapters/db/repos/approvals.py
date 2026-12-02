@@ -56,10 +56,14 @@ class ApprovalRepo:
             )
         )
 
-    def get(self, approval_id: str) -> dict[str, Any] | None:
+    def get(self, approval_id: str, *, tenant_id: str) -> dict[str, Any] | None:
         """Load one approval row as a mapping, or ``None``."""
         row = (
-            self._uow.connection.execute(sa.select(approvals).where(approvals.c.id == approval_id))
+            self._uow.connection.execute(
+                sa.select(approvals).where(
+                    approvals.c.id == approval_id, approvals.c.tenant_id == tenant_id
+                )
+            )
             .mappings()
             .first()
         )

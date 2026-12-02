@@ -514,7 +514,7 @@ def test_gate_approve_stale_hash_conflict(
     _seed_proposal(db, status="pending_approval")
     gate = _gate(db, uow, clock, ids, events)
     with pytest.raises(AuthorizationDenied):
-        gate.approve("prop_1", APPROVER, seen_hash=OTHER_HASH, reason="ok")
+        gate.approve("prop_1", APPROVER, seen_hash=OTHER_HASH, tenant_id=TENANT, reason="ok")
     assert _scalar(db, "SELECT status FROM proposals WHERE id = 'prop_1'") == ("pending_approval")
 
 
@@ -524,9 +524,9 @@ def test_gate_approve_concurrent_second_fails(
     _seed_base(db)
     _seed_proposal(db, status="pending_approval")
     gate = _gate(db, uow, clock, ids, events)
-    gate.approve("prop_1", APPROVER, seen_hash=PAYLOAD_HASH, reason="ok")
+    gate.approve("prop_1", APPROVER, seen_hash=PAYLOAD_HASH, tenant_id=TENANT, reason="ok")
     with pytest.raises(ConcurrencyConflict):
-        gate.approve("prop_1", GRANTER, seen_hash=PAYLOAD_HASH, reason="ok")
+        gate.approve("prop_1", GRANTER, seen_hash=PAYLOAD_HASH, tenant_id=TENANT, reason="ok")
 
 
 def test_gate_expire_due_marks_expired(

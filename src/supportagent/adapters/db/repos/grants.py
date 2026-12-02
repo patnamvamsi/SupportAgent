@@ -57,11 +57,13 @@ class GrantRepo:
             )
         )
 
-    def get(self, grant_id: str) -> dict[str, Any] | None:
+    def get(self, grant_id: str, *, tenant_id: str) -> dict[str, Any] | None:
         """Load one grant row as a mapping, or ``None``."""
         row = (
             self._uow.connection.execute(
-                sa.select(policy_grants).where(policy_grants.c.id == grant_id)
+                sa.select(policy_grants).where(
+                    policy_grants.c.id == grant_id, policy_grants.c.tenant_id == tenant_id
+                )
             )
             .mappings()
             .first()

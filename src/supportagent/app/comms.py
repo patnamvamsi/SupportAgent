@@ -312,8 +312,11 @@ class CadenceJob:
                 result = self._enqueue(plan, key, trigger, slot, text)
                 if trigger == "resolved":
                     self._uow.connection.execute(
-                        sa.text("UPDATE comms_plans SET status = 'satisfied' WHERE id = :id"),
-                        {"id": plan_id},
+                        sa.text(
+                            "UPDATE comms_plans SET status = 'satisfied' "
+                            "WHERE id = :id AND tenant_id = :t"
+                        ),
+                        {"id": plan_id, "t": self._tenant},
                     )
                     self._emit(plan, "plan_satisfied", {})
                     result = CadenceResult(plan_id, "satisfied", result.outcome)
@@ -326,7 +329,8 @@ class CadenceJob:
         plan_id = str(plan["id"])
         conn = self._uow.connection
         if conn.execute(
-            sa.text("SELECT 1 FROM outbox WHERE idempotency_key = :k"), {"k": key}
+            sa.text("SELECT 1 FROM outbox WHERE idempotency_key = :k AND tenant_id = :t"),
+            {"k": key, "t": self._tenant},
         ).first():
             return CadenceResult(plan_id, "duplicate", f"slot {slot} already enqueued")
         table = str(plan["external_table"] or "incident")
@@ -369,9 +373,9 @@ class CadenceJob:
         exists = conn.execute(
             sa.text(
                 "SELECT 1 FROM comms_drafts WHERE plan_id = :p AND trigger = :tr "
-                "AND interval_slot = :s"
+                "AND interval_slot = :s AND tenant_id = :t"
             ),
-            {"p": plan_id, "tr": trigger, "s": slot},
+            {"p": plan_id, "tr": trigger, "s": slot, "t": self._tenant},
         ).first()
         if exists:
             return CadenceResult(plan_id, "duplicate", f"draft for slot {slot} exists")
@@ -474,10 +478,10 @@ class CommsPlans:
         with self._uow:
             moved = self._uow.connection.execute(
                 sa.text(
-                    "UPDATE comms_plans SET status = 'revoked' WHERE id = :id "
+                    "UPDATE comms_plans SET status = 'revoked' WHERE id = :id AND tenant_id = :t "
                     "AND status IN ('pending_approval', 'approved')"
                 ),
-                {"id": plan_id},
+                {"id": plan_id, "t": self._tenant},
             ).rowcount
             if not moved:
                 raise DomainValidationError(  # noqa: TRY003

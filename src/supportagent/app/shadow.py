@@ -86,10 +86,11 @@ class _ShadowRepo(Protocol):
 
     def by_case(self, tenant_id: str, case_id: str) -> ShadowRecord | None: ...
 
-    def set_human(
+    def set_human(  # noqa: PLR0913 — the record, its tenant and the human's four answers
         self,
         record_id: str,
         *,
+        tenant_id: str,
         classification: str | None,
         severity: Severity | None,
         first_action_at: datetime | None,
@@ -239,6 +240,7 @@ class ShadowRunner:
         with self._uow:
             self._repo.set_human(
                 record.id,
+                tenant_id=record.tenant_id,
                 classification=incident.human_classification,
                 severity=incident.human_severity,
                 first_action_at=incident.human_first_action_at,

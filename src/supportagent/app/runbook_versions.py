@@ -248,12 +248,14 @@ class RunbookVersions:
                 {"t": self._tenant, "a": artifact, "ts": current[1], "cur": current[0]},
             ).first()
             conn.execute(
-                sa.text("UPDATE versions SET active = 0 WHERE id = :id"), {"id": current[0]}
+                sa.text("UPDATE versions SET active = 0 WHERE id = :id AND tenant_id = :t"),
+                {"id": current[0], "t": self._tenant},
             )
             restored = None
             if previous is not None:
                 conn.execute(
-                    sa.text("UPDATE versions SET active = 1 WHERE id = :id"), {"id": previous[0]}
+                    sa.text("UPDATE versions SET active = 1 WHERE id = :id AND tenant_id = :t"),
+                    {"id": previous[0], "t": self._tenant},
                 )
                 restored = self._get(str(previous[0]))
             self._uow.commit()

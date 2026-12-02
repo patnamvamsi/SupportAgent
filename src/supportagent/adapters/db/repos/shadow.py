@@ -54,10 +54,11 @@ class ShadowRepo:
         )
         return None if row is None else _record(row)
 
-    def set_human(
+    def set_human(  # noqa: PLR0913 — the record, its tenant and the human's four answers
         self,
         record_id: str,
         *,
+        tenant_id: str,
         classification: str | None,
         severity: Severity | None,
         first_action_at: datetime | None,
@@ -65,7 +66,7 @@ class ShadowRepo:
     ) -> None:
         self._uow.connection.execute(
             sa.update(shadow_records)
-            .where(shadow_records.c.id == record_id)
+            .where(shadow_records.c.id == record_id, shadow_records.c.tenant_id == tenant_id)
             .values(
                 human_classification=classification,
                 human_severity=severity.value if severity else None,
