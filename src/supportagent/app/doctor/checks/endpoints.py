@@ -120,4 +120,12 @@ class McpCheck:
         data: dict[str, object] = {"servers": sorted(ctx.mcp_servers)}
         if failures:
             return CheckResult(self.name, "fail", " · ".join(failures + lines), data)
+        # ADR-0029: a binding stays off until it is evaluated, reviewed and approved.
+        waiting = {
+            c: why for c, why in (ctx.tool_waiting() if ctx.tool_waiting else {}).items() if why
+        }
+        if waiting:
+            data["waiting"] = waiting
+            off = [f"{c} is off, waiting for {why}" for c, why in sorted(waiting.items())]
+            return CheckResult(self.name, "warn", " · ".join(off + lines), data)
         return CheckResult(self.name, "pass", " · ".join(lines), data)

@@ -118,6 +118,8 @@ _RESET_ORDER: tuple[str, ...] = (
     "approval_signatures",
     # 0028 (WP-217): versions references users.
     "versions",
+    # 0030 (WP-302): bound tools' evals, reviews and approvals.
+    "tool_reviews",
     "onboarding_requests",
     "onboarding_readiness",
     "onboarding_status",

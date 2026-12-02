@@ -496,6 +496,9 @@ class ToolBinding(DomainModel):
     profile: str = "passthrough"
     #: Fixed tool arguments from the reviewed config (e.g. a datasource uid).
     args: dict[str, str | int | bool] = Field(default_factory=dict)
+    #: WP-302 (ADR-0029): a directory of eval cases (YAML, at least 3, one a failure
+    #: mode). The binding stays off until they pass, an admin reviews it and approves it.
+    evals: str | None = None
 
 
 class Tools(DomainModel):

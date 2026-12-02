@@ -33,6 +33,11 @@ Action = Literal[
     "readiness_assessed",
     "calibration_fitted",
     "drift_found",
+    # WP-302 (ADR-0029): a bound tool's evals, trust review, approval and revocation.
+    "tool_evaluated",
+    "tool_reviewed",
+    "tool_approved",
+    "tool_revoked",
 ]
 
 

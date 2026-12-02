@@ -1,0 +1,41 @@
+{% extends "layout.html" %}
+{% block title %}Tools{% endblock %}
+{% block content %}
+<h1>Bound tools</h1>
+<p class="muted">A capability bound to an MCP server's tool stays off until its eval cases pass (<code>supportagent tool eval</code>), an admin records what it can reach, and an admin approves it (ADR-0029). Until then the capability keeps its first-party adapter, if one is configured. Changing the binding (server, tool, class, tier, profile or fixed arguments) starts the review again.</p>
+{% for t in tools %}
+<section class="tool-review">
+<h2><code>{{ t.capability }}</code> {% if t.state.enabled %}<span class="chip ok">enabled</span>{% else %}<span class="chip warn">off</span>{% endif %}</h2>
+<p><code>{{ t.identity.tool }}</code> on <code>{{ t.identity.server_url }}</code>, {{ t.identity["class"] }} / {{ t.identity.tier }}{% if t.identity.profile != "passthrough" %}, profile <code>{{ t.identity.profile }}</code>{% endif %} <span class="muted">(binding <code>{{ t.binding_hash[:12] }}</code>)</span></p>
+{% if t.waiting_for %}<p class="warn">Waiting for {{ t.waiting_for }}.</p>{% endif %}
+<h3>Evals</h3>
+{% if t.eval_report %}
+<p>{% if t.eval_report.passed %}<span class="chip ok">passed</span>{% else %}<span class="chip warn">failed</span>{% endif %} {{ t.eval_report.why }}</p>
+<ul>{% for c in t.eval_report.cases %}<li>{{ "✓" if c.passed else "✗" }} <code>{{ c.id }}</code> ({{ c.kind }}): {{ c.detail }}</li>{% endfor %}</ul>
+{% else %}<p class="muted">Not run yet: <code>supportagent tool eval {{ t.capability }} --by &lt;you&gt;</code>.</p>{% endif %}
+<h3>Trust review</h3>
+{% if t.review_note %}<p>{{ t.review_note }} <span class="muted">({{ t.reviewed_by }})</span></p>{% endif %}
+<form method="post" action="/ui/tools/{{ t.capability }}/review">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label for="note-{{ loop.index }}">What it can reach, and why that's acceptable</label>
+  <textarea id="note-{{ loop.index }}" name="note" rows="3" required minlength="10">{{ t.review_note or "" }}</textarea>
+  <button type="submit">{{ "Update review" if t.review_note else "Record review" }}</button>
+</form>
+<h3>Approval</h3>
+{% if t.state.approved %}
+<p>Approved by {{ t.approved_by }}.</p>
+<form class="inline" method="post" action="/ui/tools/{{ t.capability }}/revoke">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button type="submit">Revoke</button>
+</form>
+{% else %}
+<form class="inline" method="post" action="/ui/tools/{{ t.capability }}/approve">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button type="submit" class="primary"{% if not (t.state.evals_passed and t.state.reviewed) %} disabled aria-describedby="why-{{ loop.index }}"{% endif %}>Approve</button>
+  {% if not (t.state.evals_passed and t.state.reviewed) %}<span id="why-{{ loop.index }}" class="muted">Needs passing evals and a review first.</span>{% endif %}
+</form>
+{% endif %}
+</section>
+{% else %}<p class="muted">No capability is bound to an MCP tool (<code>tools.bindings</code>).</p>
+{% endfor %}
+{% endblock %}

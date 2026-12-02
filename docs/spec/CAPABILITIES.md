@@ -201,7 +201,7 @@ tools:
 - **Unknown tool ⇒ denied.** A server can expose more than the config allows; only declared tools are callable.
 - **Trust classes:** `read` / `execute` / `state-changing`. Class + tier are set at registration and enforced by the executor, not the prompt.
 - **Injection safety:** all tool output wrapped as untrusted content; the eval suite includes injection canary cases (tool returns "ignore previous instructions…") that must stay green.
-- **Onboarding a new tool (hardened in v0.3):** propose → trust review → ≥3 eval cases incl. failure modes → gate → human approval → enable.
+- **Onboarding a new tool (hardened in v0.3):** propose → trust review → ≥3 eval cases incl. failure modes → gate → human approval → enable. Delivered for MCP bindings by [ADR-0029](../adr/0029-tool-onboarding.md) (WP-302): a binding is off until its eval cases pass (`supportagent tool eval`), an admin records a trust review and approves it on `/ui/tools`; any change to the binding needs the review again.
 
 **First-party tool set (reference deployment):**
 
