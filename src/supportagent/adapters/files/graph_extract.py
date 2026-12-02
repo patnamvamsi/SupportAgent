@@ -232,7 +232,8 @@ def _container(
     values: Mapping[str, str],
 ) -> None:
     """Record a component's container; a declared name beats an inferred one."""
-    assert rule.container is not None and rule.component is not None  # noqa: S101 — the caller checked
+    if rule.container is None or rule.component is None:
+        return
     groups = {k: _slug(v) for k, v in captured.items() if v}
     component = rule.component.id.format(**groups)
     raw = {k: v.strip() for k, v in captured.items() if v}
