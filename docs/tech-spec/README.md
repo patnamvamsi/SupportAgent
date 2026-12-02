@@ -1,7 +1,7 @@
 # SupportAgent Technical Specification
 
 **Audience:** engineers and coding agents implementing SupportAgent.
-**Spec version:** `tech-spec 1.0.0`. It aligns with `ARCHITECTURE.md` (frozen for v0.0) and `ROADMAP.md` (v0.0 wk 1–4 → v1.0 wk 24).
+**Spec version:** `tech-spec 1.3.0` (2026-12-02: the v0.3 refinement pass, [13-wp-v0.3.md](13-wp-v0.3.md); the v0.1 and v0.2 passes were ADRs and their WP files, without a version bump). It aligns with `ARCHITECTURE.md` (frozen for v0.0) and `ROADMAP.md` (v0.0 wk 1–4 → v1.0 wk 24).
 **Precedence:** [ARCHITECTURE.md](../spec/ARCHITECTURE.md) defines *what must be true*. This tech spec defines *how to build it*. If they conflict, ARCHITECTURE wins, and the conflict is a bug in this spec, fixed through an ADR ([../adr/](../adr/)).
 
 ---

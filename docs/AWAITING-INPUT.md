@@ -4,6 +4,16 @@ Items that need the maintainer's decision or resources. The work packages carry 
 
 ## Open
 
+### A design partner for the v1.0 value story (2026-12-02)
+
+- **What's needed:** where the assisted treatment/control split (WP-309, C22) runs. The v1.0 exit demo is its delta in MTTA, time-to-first-update and MTTR, with confidence intervals. The holdout (BL-037) and WP-301 need a partner's incident corpus too.
+- **Done meanwhile:** v0.2 shipped without one (0.2.0); the v0.3 refinement pass (`tech-spec 1.3.0`) orders the packages that need no partner first: WP-304, WP-303, WP-302, WP-305, WP-306.
+- **Your call:** a partner, or another way to show value at v1.0 (the proving ground alone has one operator and no control arm, so its confidence intervals would be wide). Unblocks WP-309, WP-301 and WP-308's exit demo.
+
+### The second ticket adapter (2026-12-02)
+
+- **What's needed:** which ticket system WP-307 adds. Zendesk was the plan; alert intake already proves a second intake, so the choice can follow the partner (Jira Service Management, PagerDuty and Opsgenie incidents are the usual alternatives).
+
 ### The name (2026-11-20)
 
 - Keep SupportAgent, or rename before outside users depend on it. (Acting on a system was decided on 2026-11-21: on approval, ADR-0022 §6.)
