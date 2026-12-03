@@ -33,6 +33,9 @@ _SECRET_SOURCES: tuple[tuple[tuple[str, ...], str, str], ...] = (
     (("servicenow", "auth"), "client_secret_env", "client_secret"),
     (("servicenow", "auth"), "user_env", "user"),
     (("servicenow", "auth"), "password_env", "password"),
+    # ADR-0032: Jira Service Management's account and API token (or a bearer token).
+    (("jira", "auth"), "user_env", "user"),
+    (("jira", "auth"), "token_env", "token"),
     (("identity",), "client_id_env", "client_id"),
     (("identity",), "client_secret_env", "client_secret"),
     (("identity",), "session_secret_env", "session_secret"),

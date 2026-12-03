@@ -96,6 +96,53 @@ class ServiceNow(DomainModel):
         return out
 
 
+class JiraAuth(DomainModel):
+    """Jira auth (ADR-0032): ``basic`` is an Atlassian account's email and API token;
+    ``bearer`` a Data Center personal access token (``user`` unused)."""
+
+    kind: Literal["basic", "bearer"]
+    user: SecretStr | None = None
+    token: SecretStr
+
+    @model_validator(mode="after")
+    def _user_for_basic(self) -> JiraAuth:
+        if self.kind == "basic" and self.user is None:
+            raise ValueError("jira.auth: basic needs user_env (the account's email)")  # noqa: TRY003
+        return self
+
+
+class Jira(DomainModel):
+    """Jira Service Management, the second ticket connector (ADR-0032)."""
+
+    base_url: str = Field(pattern=r"^https?://")
+    auth: JiraAuth
+    #: The account the agent writes as: its own changes are never a human takeover.
+    integration_account_id: str = Field(min_length=1)
+    projects: list[str] = Field(min_length=1)
+    issue_types: list[str] = Field(default_factory=lambda: ["Incident", "[System] Incident"])
+    #: A custom field naming the affected service (JSM's affected services, say); its
+    #: name is what a case resolves its catalog service from, as a CI name would.
+    service_field: str | None = None
+    poll_interval_s: int = Field(default=60, gt=0)
+    overlap_s: int = Field(default=120, ge=0)
+    page_size: int = Field(default=50, gt=0, le=100)
+    #: Status names that end a case (default Resolved, Closed, Done, Canceled).
+    resolved_states: list[str] = Field(default_factory=list)
+    #: Priority name -> severity (default Highest P1, High P2, Medium P3, Low/Lowest P4).
+    severities: dict[str, Literal["P1", "P2", "P3", "P4"]] = Field(default_factory=dict)
+    classification_map: dict[str, str] = Field(default_factory=dict)
+
+    @property
+    def integration_user(self) -> str:
+        """The connector-neutral name core reads: the account the agent writes as."""
+        return self.integration_account_id
+
+    @property
+    def tables(self) -> list[Literal["incident"]]:
+        """Jira has incidents only (ADR-0032 §2)."""
+        return ["incident"]
+
+
 class Identity(DomainModel):
     oidc_issuer: str = Field(min_length=1)
     client_id: SecretStr
@@ -856,6 +903,8 @@ class AppConfig(DomainModel):
     #: The ticket connector. ADR-0022: optional, where a system with no ticket
     #: source sends its alerts by webhook instead (assisted: runbook steps only).
     servicenow: ServiceNow | None = None
+    #: ADR-0032: Jira Service Management instead of ServiceNow (one ticket connector).
+    jira: Jira | None = None
     identity: Identity
     llm: LLM
     redaction: Redaction
@@ -905,11 +954,15 @@ class AppConfig(DomainModel):
         Such a deployment can run assisted: it then acts only through approved
         recovery runbook steps (ADR-0027), since there is no ticket to write to.
         """
-        if self.servicenow is not None:
+        if self.servicenow is not None and self.jira is not None:
+            raise ValueError(  # noqa: TRY003
+                "one ticket connector per instance: configure servicenow or jira, not both"
+            )
+        if self.servicenow is not None or self.jira is not None:
             return self
         if not self.webhooks:
             raise ValueError(  # noqa: TRY003
-                "nothing to triage: configure servicenow or at least one webhook source"
+                "nothing to triage: configure servicenow, jira or at least one webhook source"
             )
         return self
 

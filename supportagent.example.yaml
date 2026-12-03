@@ -25,6 +25,16 @@ servicenow:
   qps_limit: 5
   resolved_states: ["6", "7", "8"]   # BL-032: state values that end a case (incident defaults)
   classification_map: {}             # BL-035: {"Database/Saturation": database/saturation, "Network": network/dns}
+# ADR-0032: Jira Service Management instead of ServiceNow (one ticket connector).
+# jira:
+#   base_url: https://acme.atlassian.net
+#   auth: {kind: basic, user_env: JIRA_USER, token_env: JIRA_API_TOKEN}   # or {kind: bearer, token_env: …}
+#   integration_account_id: 5b10ac8d82e05b22cc7d4ef5   # the account the agent writes as
+#   projects: [SUP]
+#   issue_types: [Incident, "[System] Incident"]
+#   service_field: customfield_10050                     # e.g. JSM's affected services
+#   resolved_states: [Resolved, Closed, Done, Canceled]
+#   severities: {Highest: P1, High: P2, Medium: P3, Low: P4, Lowest: P4}
 identity:
   oidc_issuer: https://login.microsoftonline.com/acme-tenant-id/v2.0
   client_id_env: OIDC_CLIENT_ID

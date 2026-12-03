@@ -246,7 +246,7 @@ def test_missing_marker_read_disables_writes() -> None:
 
 def test_connector_doctor_checks_registered() -> None:
     """Each connector's checks run in the default registry, then the generic ``connector`` check."""
-    assert set(CONNECTOR_DOCTORS) == {"servicenow", "none"}
+    assert set(CONNECTOR_DOCTORS) == {"servicenow", "jira", "none"}  # ADR-0032
     for name, plugin in CONNECTOR_DOCTORS.items():
         assert plugin.name == name
         own = [c.name for c in plugin.checks]
@@ -257,4 +257,4 @@ def test_connector_doctor_checks_registered() -> None:
         assert names[start : start + len(own) + 1] == [*own, "connector"]
         assert names.index("db") < start < names.index("automation_actors")
     with pytest.raises(ConfigError, match="no doctor checks"):
-        connector_doctor("jira")
+        connector_doctor("zendesk")

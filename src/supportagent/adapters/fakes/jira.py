@@ -150,6 +150,11 @@ class FakeJiraHTTP:
         body = json.loads(request.content) if request.content else {}
         if path == "/rest/api/3/myself":
             return httpx.Response(200, json={"accountId": "sa-bot", "timeZone": self.time_zone})
+        if path.startswith("/rest/api/3/project/"):
+            key = path.rsplit("/", 1)[-1]
+            if key != self.project:
+                return httpx.Response(404, json={"errorMessages": ["No project"]})
+            return httpx.Response(200, json={"key": key})
         if path == "/rest/api/3/search/jql" and method == "POST":
             return self._search(body)
         match = re.fullmatch(r"/rest/api/3/issue/([^/]+)(/changelog|/transitions)?", path)

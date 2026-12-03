@@ -253,6 +253,18 @@ class JiraServiceManagement:
                 return ExternalRef(system=SYSTEM, ref=f"{external_id}/comment/{comment['id']}")
         return None
 
+    def ping(self) -> list[str]:
+        """``doctor``: problems reaching the site as the account, or reading each project."""
+        problems: list[str] = []
+        me = self._http.request("GET", "/rest/api/3/myself") or {}
+        if not me.get("accountId"):
+            problems.append("the credentials don't name an account")
+        for project in self._projects:
+            found = self._http.request("GET", f"/rest/api/3/project/{project}", missing_ok=True)
+            if found is None:
+                problems.append(f"project {project} isn't readable by this account")
+        return problems
+
     # -- helpers ---------------------------------------------------------------------------
 
     def _incident_only(self, record_type: RecordType) -> None:

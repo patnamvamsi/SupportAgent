@@ -29,7 +29,7 @@ import sqlalchemy as sa
 
 from supportagent.app.classify import safe_default
 from supportagent.app.grouping import GroupOutcome
-from supportagent.app.propose import build_action_specs, page_recommended_spec
+from supportagent.app.propose import TICKET_SYSTEM, build_action_specs, page_recommended_spec
 from supportagent.domain.errors import ExternalServiceError
 from supportagent.domain.events import EventKind
 from supportagent.domain.fingerprint import fingerprint
@@ -37,7 +37,7 @@ from supportagent.domain.ids import IdPrefix
 from supportagent.domain.kinds import ActionKind
 from supportagent.domain.lifecycle import CaseEvent, CaseStatus, next_status
 from supportagent.domain.memory import Citation
-from supportagent.domain.model.action import ActionSpec
+from supportagent.domain.model.action import ActionSpec, TicketSystem
 from supportagent.domain.model.alert import AlertEvent
 from supportagent.domain.model.case import Case
 from supportagent.domain.model.catalog import CatalogView
@@ -252,8 +252,11 @@ class TriageService:
         spend: TriageSpend | None = None,
         memory: TriageMemory | None = None,
         paging: PagingIntegration | None = None,
+        ticket_system: TicketSystem = TICKET_SYSTEM,
     ) -> None:
         self._uow = uow
+        #: ADR-0032: the connector the targets name (its manifest name).
+        self._system = ticket_system
         self._clock = clock
         self._ids = ids
         self._events = events
@@ -456,7 +459,9 @@ class TriageService:
             )
         route = self._classifier.routing.lookup(decision.classification, decision.severity)
         full_case = self._case_for(evt, fp, case_id, service, decision.classification)
-        specs = self._with_citation(case_id, build_action_specs(route, full_case, self._catalog))
+        specs = self._with_citation(
+            case_id, build_action_specs(route, full_case, self._catalog, system=self._system)
+        )
         recommended = self._page_recommendation(
             full_case.model_copy(update={"severity": decision.severity}), root
         )
@@ -561,7 +566,7 @@ class TriageService:
                 "why": why,
             },
         )
-        return page_recommended_spec(case, integration, why)
+        return page_recommended_spec(case, integration, why, system=self._system)
 
     def _with_citation(self, case_id: str, specs: list[ActionSpec]) -> list[ActionSpec]:
         """A work note cites the most similar resolved case, when one exists (WP-108).

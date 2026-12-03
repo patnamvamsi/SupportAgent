@@ -43,6 +43,7 @@ import sqlalchemy as sa
 
 from supportagent.app.lifecycle import confirmed_automation_actors
 from supportagent.app.outbox import Authorization
+from supportagent.app.propose import TICKET_SYSTEM
 from supportagent.domain.comms import PlanSpec, interval_slot, render
 from supportagent.domain.connector import TicketSemantics
 from supportagent.domain.errors import AuthorizationDenied, DomainValidationError, NotFound
@@ -50,7 +51,7 @@ from supportagent.domain.events import EventKind
 from supportagent.domain.idempotency import plan_key
 from supportagent.domain.ids import IdPrefix
 from supportagent.domain.kinds import ActionKind
-from supportagent.domain.model.action import ActionSpec, TargetRef
+from supportagent.domain.model.action import ActionSpec, TargetRef, TicketSystem
 from supportagent.domain.model.event import Event
 from supportagent.domain.model.outbox import OutboxRow
 from supportagent.domain.model.proposal import Proposal, Skipped
@@ -149,7 +150,7 @@ def human_record_state(
 class CommsPlanner:
     """A route's ``comms`` template → a ``comms_plan`` proposal + plan row (one UoW)."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 — the ports and the connector the targets name
         self,
         *,
         uow: _UoW,
@@ -157,12 +158,14 @@ class CommsPlanner:
         gate: _Gate,
         plans: Mapping[str, PlanSpec],
         tenant_id: str,
+        ticket_system: TicketSystem = TICKET_SYSTEM,
     ) -> None:
         self._uow = uow
         self._ids = ids
         self._gate = gate
         self._plans = dict(plans)
         self._tenant = tenant_id
+        self._system: TicketSystem = ticket_system
 
     def plan(self, case_id: str, plan_template: str, trace: TraceContext) -> Proposal | Skipped:
         spec = self._plans.get(plan_template)
@@ -173,10 +176,10 @@ class CommsPlanner:
             action = ActionSpec(
                 kind=ActionKind.COMMS_PLAN,
                 target=TargetRef(
-                    service=str(case["service"]), system="servicenow", ref=str(case["external_id"])
+                    service=str(case["service"]), system=self._system, ref=str(case["external_id"])
                 ),
                 scope=record_scope(
-                    "servicenow",
+                    self._system,
                     str(case["external_table"] or "incident"),
                     str(case["external_id"]),
                     ActionKind.COMMS_PLAN,
@@ -232,6 +235,7 @@ class CadenceJob:
         tenant_id: str,
         integration_user: str,
         semantics: TicketSemantics,
+        ticket_system: TicketSystem = TICKET_SYSTEM,
     ) -> None:
         self._uow = uow
         self._clock = clock
@@ -240,6 +244,7 @@ class CadenceJob:
         self._outbox = outbox
         self._source = source
         self._templates = dict(templates)
+        self._system: TicketSystem = ticket_system
         self._tenant = tenant_id
         self._integration_user = integration_user
         self._semantics = semantics
@@ -338,8 +343,8 @@ class CadenceJob:
         payload = {"template_id": str(plan["template_id"]), "text": text}
         spec = ActionSpec(
             kind=ActionKind.CUSTOMER_COMMENT,
-            target=TargetRef(service=str(plan["service"]), system="servicenow", ref=external_id),
-            scope=record_scope("servicenow", table, external_id, ActionKind.CUSTOMER_COMMENT),
+            target=TargetRef(service=str(plan["service"]), system=self._system, ref=external_id),
+            scope=record_scope(self._system, table, external_id, ActionKind.CUSTOMER_COMMENT),
             payload=payload,
         )
         row = self._outbox.enqueue(

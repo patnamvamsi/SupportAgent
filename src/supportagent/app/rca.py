@@ -50,7 +50,7 @@ import sqlalchemy as sa
 from pydantic import Field
 
 from supportagent.app.code_rca import CodeFindings, CodeTrail, DeepBudget
-from supportagent.app.propose import rca_page_spec, sop_step_spec
+from supportagent.app.propose import TICKET_SYSTEM, rca_page_spec, sop_step_spec
 from supportagent.domain.auto import AutoEvidence
 from supportagent.domain.errors import CheckUnevaluated, DomainValidationError, ToolError
 from supportagent.domain.events import EventKind
@@ -62,7 +62,7 @@ from supportagent.domain.knowledge import (
     guidance_text,
     suggested_hypotheses,
 )
-from supportagent.domain.model.action import ActionSpec
+from supportagent.domain.model.action import ActionSpec, TicketSystem
 from supportagent.domain.model.base import DomainModel
 from supportagent.domain.model.catalog import CatalogView, ServiceEntry
 from supportagent.domain.model.event import Event
@@ -916,6 +916,7 @@ class RcaJob:
         gate: _Gate | None = None,
         prove_live: bool = False,
         runbooks: _Runbooks | None = None,
+        ticket_system: TicketSystem = TICKET_SYSTEM,
     ) -> None:
         self._uow = uow
         self._gate = gate
@@ -930,6 +931,8 @@ class RcaJob:
         self._default = default_budget
         self._ids = ids
         self._clock = clock
+        #: ADR-0032: the connector the SOP steps' targets name.
+        self._ticket_system = ticket_system
         self._tenant = tenant_id
         self._max = max_per_run
 
@@ -1050,6 +1053,7 @@ class RcaJob:
                 service=case.service.name,
                 external_id=case.external_id,
                 integration=case.service.paging_integration,
+                system=self._ticket_system,
             )
             if spec is None:
                 continue

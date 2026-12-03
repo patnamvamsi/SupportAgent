@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from supportagent.domain.auto import REVERTS
 from supportagent.domain.errors import DomainValidationError
 from supportagent.domain.kinds import ActionKind
-from supportagent.domain.model.action import ActionSpec, TargetRef
+from supportagent.domain.model.action import ActionSpec, TargetRef, TicketSystem
 from supportagent.domain.model.case import Case
 from supportagent.domain.model.catalog import CatalogView
 from supportagent.domain.record_update import record_dry_run
@@ -38,7 +38,14 @@ _RETRACTION_TEMPLATE_ID = "retraction_v1"
 _RECOVERY_STEP_TEMPLATE_ID = "recovery_step_v1"
 
 
-def build_action_specs(route: Route, case: Case, catalog: CatalogView) -> list[ActionSpec]:
+#: The ticket system a target names when the connector isn't said (ADR-0032: the
+#: configured connector's manifest name; ServiceNow's, as stored before Jira).
+TICKET_SYSTEM: TicketSystem = "servicenow"
+
+
+def build_action_specs(
+    route: Route, case: Case, catalog: CatalogView, *, system: TicketSystem = TICKET_SYSTEM
+) -> list[ActionSpec]:
     """One :class:`ActionSpec` per action the route requests, targeting the case.
 
     The target service must resolve in ``catalog`` (else the gate would reject
@@ -64,11 +71,11 @@ def build_action_specs(route: Route, case: Case, catalog: CatalogView) -> list[A
         specs.append(
             ActionSpec(
                 kind=kind,
-                target=TargetRef(service=service, system="servicenow", ref=external_id),
+                target=TargetRef(service=service, system=system, ref=external_id),
                 scope=(
                     service_scope(service, kind)
                     if is_service_scoped(kind)
-                    else record_scope("servicenow", table, external_id, kind)
+                    else record_scope(system, table, external_id, kind)
                 ),
                 payload=_payload_for(kind, case, entry.paging_integration),
             )
@@ -92,7 +99,9 @@ def _payload_for(kind: ActionKind, case: Case, integration: str | None) -> dict[
     return {}
 
 
-def page_recommended_spec(case: Case, integration: str, why: str) -> ActionSpec:
+def page_recommended_spec(
+    case: Case, integration: str, why: str, *, system: TicketSystem = TICKET_SYSTEM
+) -> ActionSpec:
     """The ``work_note`` that carries a ``page_recommended`` (ARCH §14): a recommendation.
 
     The agent never pages. The note tells a person that triage suggests a
@@ -107,7 +116,7 @@ def page_recommended_spec(case: Case, integration: str, why: str) -> ActionSpec:
     )
     return ActionSpec(
         kind=ActionKind.WORK_NOTE,
-        target=TargetRef(service=service, system="servicenow", ref=case.external_id or ""),
+        target=TargetRef(service=service, system=system, ref=case.external_id or ""),
         scope=service_scope(service, ActionKind.WORK_NOTE),
         payload={
             "template_id": _PAGE_RECOMMENDED_TEMPLATE_ID,
@@ -119,7 +128,12 @@ def page_recommended_spec(case: Case, integration: str, why: str) -> ActionSpec:
 
 
 def sop_step_spec(
-    match: SopMatch, *, service: str, external_id: str, integration: str | None
+    match: SopMatch,
+    *,
+    service: str,
+    external_id: str,
+    integration: str | None,
+    system: TicketSystem = TICKET_SYSTEM,
 ) -> ActionSpec | None:
     """ADR-0014: one SOP step as a proposal, or ``None`` when its kind can't apply here.
 
@@ -156,7 +170,7 @@ def sop_step_spec(
         return None
     return ActionSpec(
         kind=step.kind,
-        target=TargetRef(service=service, system="servicenow", ref=external_id),
+        target=TargetRef(service=service, system=system, ref=external_id),
         scope=sop_scope(match),
         payload=payload,
     )
