@@ -80,7 +80,7 @@ The catalog: `airflow.dag_runs`, `changes.recent`, `cron.status`, `gha.recent_ru
 
 - **A new first-party capability** (`tool new <area>.<verb>`) generates the adapter (with `result_schema`), its fake upstream, and a contract test. Engineering reviews and registers it.
 - **Binding an existing capability to MCP** (`tool new <capability> --mcp <server> --mcp-tool <tool>`) generates a config snippet:
-  - the `McpServer`: `url`, `token`, `tools` (declared tools only), `trust_class`, `tier`, `timeout_s`;
+  - the `McpServer`: `url`, `token`, `tools` (declared tools only), `trust_class`, `tier`, `timeout_s`; or, for a stdio-only server (BL-049), `command` (an argv list, never a shell) instead of `url`, with `pass_env` (the only instance variables it sees, resolved into `env`) and `memory_mb` (its address-space limit);
   - the `ToolBinding`: `mcp`, `tool`, `profile` (`passthrough`, `grafana.query_prometheus` or `grafana.query_loki_logs`), `args`.
 
   The reply must fit the capability's schema.
