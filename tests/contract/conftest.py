@@ -1,4 +1,4 @@
-"""Shared fixtures for the WP-008 contract suite (10-wp L124-127).
+"""Shared fixtures for the WP-008 contract suite (10-wp L124-127; ADR-0032 adds Jira).
 
 The contract is pinned against **both** implementations of the
 ``TicketSource`` / ``TicketSink`` ports:
@@ -24,11 +24,13 @@ from typing import Any
 import httpx
 import pytest
 
+from supportagent.adapters.fakes.jira import FakeJiraHTTP
 from supportagent.adapters.fakes.servicenow import (
     FakeServiceNow,
     FakeServiceNowHTTP,
     SyncASGITransport,
 )
+from supportagent.adapters.jira import JiraAuth, JiraHTTP, JiraServiceManagement
 from supportagent.adapters.servicenow import BasicAuth, ServiceNow, ServiceNowHTTP
 
 
@@ -53,9 +55,36 @@ def sn_real() -> Any:
     return _real_stack()
 
 
-@pytest.fixture(params=["inmem", "real"], ids=["fake", "http"])
+def jira_stack(*, time_zone: str = "UTC") -> Any:
+    """ADR-0032: the Jira connector over the fake JSM site, with a recording sleep seam."""
+    fake = FakeJiraHTTP(time_zone=time_zone)
+    sleeps: list[float] = []
+    http = JiraHTTP(
+        http=httpx.Client(transport=fake.transport(), base_url="https://acme.atlassian.net"),
+        auth=JiraAuth.basic("bot@acme.test", "token"),
+        sleep=sleeps.append,
+    )
+    connector = JiraServiceManagement(
+        http=http, projects=["SUP"], service_field="customfield_service"
+    )
+    return {"connector": connector, "fake": fake, "sleeps": sleeps}
+
+
+@pytest.fixture(params=["inmem", "real", "jira"], ids=["fake", "http", "jira"])
 def sn_env(request: pytest.FixtureRequest) -> Any:
     """A uniform view over one ``TicketSource`` + ``TicketSink`` implementation."""
+    if request.param == "jira":
+        stack = jira_stack()
+        fake = stack["fake"]
+        return {
+            "source": stack["connector"],
+            "sink": stack["connector"],
+            "seed": fake.seed_record,
+            "seed_audit": fake.seed_audit,
+            "seed_journal": fake.seed_journal,
+            "write_count": lambda: fake.write_count,
+            "read_field": lambda table, external_id, field: fake.field(external_id, field),
+        }
     if request.param == "inmem":
         fake = FakeServiceNow()
         return {
