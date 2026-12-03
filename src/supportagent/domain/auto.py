@@ -8,6 +8,9 @@ conditions the gate checks on every proposal it would cover:
   this RCA (tool results, never doc text). At least one.
 - ``services``: the services the grant applies to (empty: any).
 - ``max_per_day``: at most this many actions on the scope in 24 hours.
+- ``window`` (BL-054, optional): the days and hours it may act, in a time
+  zone (``mon-fri 09:00-17:00 Europe/London``); a window ending before it
+  starts runs overnight. Outside it, the step waits for a person.
 
 Two rules hold for every SOP grant, whatever its conditions:
 
@@ -24,9 +27,12 @@ partner data: RCA's score today is a reporting share, not a calibrated one.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime, time
 from typing import TypeGuard
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from supportagent.domain.errors import DomainValidationError
 from supportagent.domain.kinds import CUSTOMER_FACING_KINDS, ActionKind
@@ -40,7 +46,68 @@ REVERTS: Mapping[ActionKind, str] = {
 }
 SOP_SCOPE_PREFIX = "sop:"
 MAX_PER_DAY_LIMIT = 50
-_KEYS = frozenset({"checks", "services", "max_per_day"})
+_KEYS = frozenset({"checks", "services", "max_per_day", "window"})
+_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_WINDOW = re.compile(
+    r"^(?P<days>[a-z]{3}(?:-[a-z]{3})?(?:,[a-z]{3}(?:-[a-z]{3})?)*) "
+    r"(?P<start>\d{2}:\d{2})-(?P<end>\d{2}:\d{2}) (?P<tz>\S+)$"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class AutoWindow:
+    """BL-054: when an auto grant may act: days, a daily span and the zone they're in."""
+
+    days: frozenset[str]
+    start: time
+    end: time
+    tz: str
+
+    @classmethod
+    def parse(cls, text: str) -> AutoWindow:
+        """``mon-fri 09:00-17:00 Europe/London``; days as ranges or lists (``sat,sun``)."""
+        match = _WINDOW.match(text.strip().lower().replace(" - ", "-"))
+        if match is None:
+            raise DomainValidationError(  # noqa: TRY003
+                f"window {text!r}: expected like 'mon-fri 09:00-17:00 Europe/London'"
+            )
+        days: set[str] = set()
+        for part in match["days"].split(","):
+            first, _, last = part.partition("-")
+            if first not in _DAYS or (last and last not in _DAYS):
+                raise DomainValidationError(f"window {text!r}: unknown day in {part!r}")  # noqa: TRY003
+            i, j = _DAYS.index(first), _DAYS.index(last or first)
+            span = range(i, j + 1) if i <= j else [*range(i, 7), *range(0, j + 1)]
+            days.update(_DAYS[k] for k in span)
+        try:
+            start = time.fromisoformat(match["start"])
+            end = time.fromisoformat(match["end"])
+        except ValueError:
+            raise DomainValidationError(f"window {text!r}: a time isn't HH:MM") from None  # noqa: TRY003
+        zone = text.strip().split()[-1]  # the zone keeps its case
+        try:
+            ZoneInfo(zone)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise DomainValidationError(f"window {text!r}: unknown time zone {zone!r}") from None  # noqa: TRY003
+        if start == end:
+            raise DomainValidationError(f"window {text!r}: it starts when it ends")  # noqa: TRY003
+        return cls(frozenset(days), start, end, zone)
+
+    def text(self) -> str:
+        days = ",".join(d for d in _DAYS if d in self.days)
+        return f"{days} {self.start:%H:%M}-{self.end:%H:%M} {self.tz}"
+
+    def contains(self, moment: datetime) -> bool:
+        """Is ``moment`` inside? An overnight span belongs to the day it started on."""
+        local = moment.astimezone(ZoneInfo(self.tz))
+        now = local.time()
+        today = _DAYS[local.weekday()]
+        if self.start < self.end:
+            return today in self.days and self.start <= now < self.end
+        if now >= self.start:
+            return today in self.days
+        yesterday = _DAYS[(local.weekday() - 1) % 7]
+        return now < self.end and yesterday in self.days
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +115,7 @@ class AutoConditions:
     checks: tuple[str, ...]
     max_per_day: int
     services: tuple[str, ...] = ()
+    window: AutoWindow | None = None
 
     def __post_init__(self) -> None:
         if not self.checks:
@@ -63,6 +131,8 @@ class AutoConditions:
             "max_per_day": self.max_per_day,
             "services": sorted(set(self.services)),
         }
+        if self.window is not None:
+            body["window"] = self.window.text()
         return json.dumps(body, sort_keys=True, separators=(",", ":"))
 
     @classmethod
@@ -85,7 +155,15 @@ class AutoConditions:
         cap = body.get("max_per_day")
         if not _strings(checks) or not _strings(services) or type(cap) is not int:
             raise DomainValidationError("malformed conditions")  # noqa: TRY003
-        return cls(checks=tuple(checks), max_per_day=cap, services=tuple(services))
+        window = body.get("window")
+        if window is not None and not isinstance(window, str):
+            raise DomainValidationError("malformed conditions")  # noqa: TRY003
+        return cls(
+            checks=tuple(checks),
+            max_per_day=cap,
+            services=tuple(services),
+            window=AutoWindow.parse(window) if window else None,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +192,7 @@ def auto_refusals(
     evidence: AutoEvidence | None,
     *,
     used_today: int,
+    now: datetime | None = None,
 ) -> list[str]:
     """Why a conditioned grant does not cover this proposal; empty when it does."""
     if kind in CUSTOMER_FACING_KINDS or kind not in REVERTS:
@@ -130,6 +209,9 @@ def auto_refusals(
         out.append(f"service {evidence.service!r} not in {sorted(conditions.services)}")
     if used_today >= conditions.max_per_day:
         out.append(f"rate cap reached: {used_today} of {conditions.max_per_day} today")
+    window = conditions.window
+    if window is not None and (now is None or not window.contains(now)):
+        out.append(f"outside its window ({window.text()})")
     return out
 
 

@@ -16,7 +16,7 @@ import typer
 
 from supportagent.bootstrap import list_sop_steps, request_sop_auto
 from supportagent.config.loader import load_config_default
-from supportagent.domain.auto import AutoConditions, reason
+from supportagent.domain.auto import AutoConditions, AutoWindow, reason
 from supportagent.domain.errors import (
     ConcurrencyConflict,
     ConfigError,
@@ -48,7 +48,7 @@ def list_steps(config: Path = _CONFIG) -> None:
 
 
 @app.command("auto")
-def auto(
+def auto(  # noqa: PLR0913, PLR0917 — one option per CLI flag
     scope: str = typer.Argument(..., help="The step's scope, from `sop list`."),
     check: list[str] = typer.Option(  # noqa: B008
         ..., "--check", help="A hypothesis whose tool checks must hold (repeatable)."
@@ -57,12 +57,18 @@ def auto(
     service: list[str] = typer.Option(  # noqa: B008
         [], "--service", help="Limit to these services (repeatable; default: any)."
     ),
+    window: str | None = typer.Option(
+        None, "--window", help="When it may act, e.g. 'mon-fri 09:00-17:00 Europe/London'."
+    ),
     config: Path = _CONFIG,
 ) -> None:
     """Request auto mode for one SOP step; an admin approves it in /ui/grants."""
     try:
         conditions = AutoConditions(
-            checks=tuple(check), max_per_day=max_per_day, services=tuple(service)
+            checks=tuple(check),
+            max_per_day=max_per_day,
+            services=tuple(service),
+            window=AutoWindow.parse(window) if window else None,
         )
         grant_id = request_sop_auto(load_config_default(config), scope, conditions)
     except DomainValidationError as exc:

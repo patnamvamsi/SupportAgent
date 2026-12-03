@@ -119,3 +119,26 @@ def test_doctor_checks_the_jira_site() -> None:
     )
     failed = reachable.run(ctx)
     assert failed.status == "fail" and "OPS" in failed.detail
+
+
+def test_the_installer_probe_reads_the_account_and_projects() -> None:
+    from supportagent.bootstrap import probe_jira  # noqa: PLC0415
+    from supportagent.domain.errors import ConfigError  # noqa: PLC0415
+
+    fake = FakeJiraHTTP(project="SUP")
+    account = probe_jira(
+        "https://acme.atlassian.net",
+        user="bot@acme.test",
+        token="t",  # noqa: S106 — a fake
+        projects=["SUP"],
+        transport=fake.transport(),
+    )
+    assert account == "sa-bot"
+    with pytest.raises(ConfigError, match="project OPS isn't readable"):
+        probe_jira(
+            "https://acme.atlassian.net",
+            user="bot@acme.test",
+            token="t",  # noqa: S106 — a fake
+            projects=["OPS"],
+            transport=fake.transport(),
+        )

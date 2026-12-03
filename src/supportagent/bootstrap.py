@@ -4845,6 +4845,31 @@ def probe_servicenow(  # noqa: PLR0913 — basic or OAuth credentials, plus the 
     return [(c.name, c.sys_id, c.incidents) for c in cis]
 
 
+def probe_jira(
+    base_url: str,
+    *,
+    user: str,
+    token: str,
+    projects: Sequence[str],
+    transport: httpx.BaseTransport | None = None,
+) -> str:
+    """ADR-0032 installer check: sign in, read each project; the account id the agent writes as."""
+    http = JiraHTTP(
+        http=build_jira_client(base_url, transport=transport),
+        auth=JiraAuth.basic(user, token),
+        max_tries=1,
+    )
+    connector = JiraServiceManagement(http=http, projects=projects)
+    try:
+        me = http.request("GET", "/rest/api/3/myself") or {}
+        problems = connector.ping()
+    except ExternalServiceError as exc:
+        raise ConfigError(f"Jira at {base_url}: {exc}") from exc  # noqa: TRY003
+    if problems:
+        raise ConfigError("; ".join(problems))
+    return str(me.get("accountId") or "")
+
+
 def probe_confluence(
     base_url: str,
     *,

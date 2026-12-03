@@ -399,6 +399,11 @@ class RcaService:
         self._max_claims = max_claims
         self._entail_budget_s = entail_budget_s
 
+    @property
+    def tools(self) -> _Tools:
+        """The read tools RCA calls (BL-040: the job reads who is on call through them)."""
+        return self._tools
+
     def budget_for(self, case: RcaCase, default: RcaBudget) -> Budget:
         matched = self._kb.for_case(case).match(case)
         return Budget.of(matched[0].budget if matched else default)
@@ -1090,9 +1095,48 @@ class RcaJob:
             tested=[e.step.hypothesis for e in artifact.evidence if e.step.ran],
             sop_pending=sop_pending,
             sop_auto=sop_auto,
+            oncall=self._oncall(case, service),
         )
         trace = TraceContext(case.tenant_id, case.trace_id, f"rca_{case.id}")
         self._gate.submit(case.id, spec, trace)
+
+    def _oncall(self, case: RcaCase, service: ServiceEntry) -> list[str]:
+        """BL-040: who is on call for the service, as ``oncall.who`` reads it; none on failure.
+
+        The lookup is an audited tool call on the case's trace. Names are data
+        from the paging provider, cut to a length and to the first escalation
+        levels, never model text.
+        """
+        tools = self._service.tools
+        if not service.oncall_schedule or "oncall.who" not in tools.names:
+            return []
+        trace = TraceContext(case.tenant_id, case.trace_id, f"oncall_{case.id}")
+        try:
+            result = tools.call(
+                "oncall.who", {"schedule": "$service.oncall_schedule"}, service, trace
+            )
+        except (ToolError, DomainValidationError):
+            return []
+        people = result.data.get("oncall")
+        rows = [p for p in people if isinstance(p, Mapping)] if isinstance(people, list) else []
+        rows.sort(key=_level)
+        names = []
+        for row in rows:
+            name = " ".join(str(row.get("name") or "").split())[:_ONCALL_NAME]
+            if name and name not in names:
+                names.append(name)
+        return names[:_ONCALL_SHOWN]
+
+
+#: BL-040: at most this many on-call names, each cut to this length.
+_ONCALL_SHOWN = 2
+_ONCALL_NAME = 80
+
+
+def _level(row: Mapping[str, object]) -> int:
+    """An on-call row's escalation level; unknown sorts last."""
+    level = row.get("level")
+    return level if isinstance(level, int) else 99
 
 
 def _confirmed_by(artifact: RcaArtifact) -> tuple[Evidence | None, list[str]]:

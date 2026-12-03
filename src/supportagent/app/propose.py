@@ -254,11 +254,13 @@ def rca_page_spec(  # noqa: PLR0913 — the case coordinates and the RCA's allow
     tested: Sequence[str],
     sop_pending: int,
     sop_auto: int = 0,
+    oncall: Sequence[str] = (),
 ) -> ActionSpec:
     """BL-040 (ARCH §14): RCA's result on the on-call page, from allowlisted fields only.
 
-    The outcome, taxonomy hypothesis ids, tool names and a count: never model
-    text. A cause is called *confirmed* only when its claim passed ``entail``
+    The outcome, taxonomy hypothesis ids, tool names, a count and who is on
+    call (names ``oncall.who`` read, never model text). A cause is called
+    *confirmed* only when its claim passed ``entail``
     (``confirmed_by`` is empty otherwise). Same kind and scope as triage's
     ``enrich_page``: T1, so the service's setup grant covers it, and it only
     ever attaches to a page that is already open.
@@ -275,6 +277,8 @@ def rca_page_spec(  # noqa: PLR0913 — the case coordinates and the RCA's allow
         parts.append(f"{sop_pending} SOP step(s) await approval in SupportAgent.")
     if sop_auto:
         parts.append(f"{sop_auto} SOP step(s) ran in auto mode; each can be retracted.")
+    if oncall:
+        parts.append(f"On call: {', '.join(oncall)}.")
     return ActionSpec(
         kind=ActionKind.ENRICH_PAGE,
         target=TargetRef(service=service, system="servicenow", ref=external_id),

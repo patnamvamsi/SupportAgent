@@ -26,7 +26,12 @@ from urllib.parse import urlparse
 
 import typer
 
-from supportagent.bootstrap import probe_confluence, probe_llm_models, probe_servicenow
+from supportagent.bootstrap import (
+    probe_confluence,
+    probe_jira,
+    probe_llm_models,
+    probe_servicenow,
+)
 from supportagent.config.loader import load_config
 from supportagent.config.local_install import (
     DEMO_SERVICES,
@@ -34,6 +39,7 @@ from supportagent.config.local_install import (
     Answers,
     ConfluenceAnswers,
     FrontierAnswers,
+    JiraAnswers,
     LlmAnswers,
     LlmKind,
     OnboardAnswers,
@@ -98,6 +104,7 @@ class _Wizard:
         self.env = env
         self.probe = probe
         self.in_container = in_container
+        self.jira: JiraAnswers | None = None
 
     def run(self, *, app_port: int, keycloak_port: int) -> Answers:
         _banner(
@@ -126,6 +133,7 @@ class _Wizard:
             llm=llm,
             servicenow=servicenow,
             services=services,
+            jira=self.jira,
             admin_user=user,
             admin_email=email,
             admin_password=password,
@@ -254,9 +262,14 @@ class _Wizard:
                 ("instance", "My ServiceNow instance (URL and an integration user)"),
                 ("demo", "The demo ServiceNow: no instance needed, sample incidents arrive"),
                 ("none", "None: alerts only (from Alertmanager, Grafana or its own detectors)"),
+                ("jira", "Jira Service Management (site, an account and an API token)"),
             ],
-            prev.get("kind") if prev.get("kind") in ("demo", "none") else "instance",
+            prev.get("kind") if prev.get("kind") in ("demo", "none", "jira") else "instance",
         )
+        if kind == "jira":
+            self.jira = self.jira_site(self.prev.get("jira", {}))
+            self.prev["servicenow"] = {"kind": "jira"}
+            return ServiceNowAnswers(kind="none"), ()
         if kind == "none":
             self.prev["servicenow"] = {"kind": "none"}
             return ServiceNowAnswers(kind="none"), ()
@@ -315,6 +328,32 @@ class _Wizard:
             "  docs/quickstart.md shows the ACL."
         )
         return sn, services
+
+    def jira_site(self, prev: dict[str, Any]) -> JiraAnswers:
+        """ADR-0032: the Jira site, the account the agent writes as, and its projects."""
+        url = _ask("Jira site URL (e.g. https://acme.atlassian.net)", prev.get("base_url"))
+        user = _ask("Account email (it needs Service Desk agent access)", prev.get("user"))
+        token = self.secret(f"API token for {user}", "JIRA_API_TOKEN")
+        raw = _ask("Service project keys (comma-separated)", prev.get("projects", "SUP"))
+        projects = tuple(p.strip().upper() for p in raw.split(",") if p.strip())
+        field = _ask(
+            "Custom field naming the affected service (empty: none)", prev.get("service_field", "")
+        )
+        account = self.check(
+            "Signing in and reading the projects",
+            lambda: probe_jira(url, user=user, token=token, projects=projects),
+            default="",
+        )
+        if not account:
+            account = _ask("The account's id (Jira profile → account id)", prev.get("account_id"))
+        self.prev["jira"] = {
+            "base_url": url,
+            "user": user,
+            "projects": ",".join(projects),
+            "service_field": field,
+            "account_id": account,
+        }
+        return JiraAnswers(url, user, token, account, projects, field or None)
 
     def pick_services(self, found: Sequence[tuple[str, str, int]]) -> tuple[ServiceAnswer, ...]:
         typer.echo(
@@ -576,6 +615,20 @@ def _retrying[R](step: Callable[[], R]) -> R:
 # --- non-interactive ----------------------------------------------------------------
 
 
+def _jira_from(raw: dict[str, Any] | None) -> JiraAnswers | None:
+    """ADR-0032: the answers file's ``jira`` (with ``servicenow: {kind: none}``)."""
+    if not raw:
+        return None
+    return JiraAnswers(
+        base_url=raw["base_url"],
+        user=raw["user"],
+        token=raw["token"],
+        account_id=raw["account_id"],
+        projects=tuple(raw["projects"]),
+        service_field=raw.get("service_field"),
+    )
+
+
 def _from_file(path: Path, env: dict[str, str], app_port: int, keycloak_port: int) -> Answers:
     raw = json.loads(path.read_text(encoding="utf-8"))
     try:
@@ -607,6 +660,7 @@ def _from_file(path: Path, env: dict[str, str], app_port: int, keycloak_port: in
             ),
             servicenow=ServiceNowAnswers(**sn),
             services=services,
+            jira=_jira_from(raw.get("jira")),
             admin_user=raw.get("admin_user", "admin"),
             admin_email=raw.get("admin_email", "admin@example.com"),
             admin_password=raw.get("admin_password") or secrets.token_urlsafe(12),

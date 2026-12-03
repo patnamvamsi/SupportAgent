@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from supportagent.app.propose import rca_page_spec
 from supportagent.domain.kinds import ActionKind
 
@@ -43,3 +45,70 @@ def test_no_cause_reports_what_was_checked() -> None:
         "SupportAgent RCA for case case_1: INCONCLUSIVE. Also checked: "
         "pg_slow_query_regression, pg_lock_contention."
     )
+
+
+def test_the_note_says_who_is_on_call() -> None:
+    text = _spec(oncall=["Ada Lovelace", "Bob"])
+    assert text.endswith("On call: Ada Lovelace, Bob.")
+    assert "On call" not in _spec(), "nothing said when nobody was read"
+
+
+class _OnCallTools:
+    """``oncall.who`` as the registry returns it, or failing like a provider outage."""
+
+    def __init__(self, people: list[dict[str, object]] | None) -> None:
+        self.people = people
+        self.calls: list[dict[str, object]] = []
+
+    @property
+    def names(self) -> frozenset[str]:
+        return frozenset({"oncall.who"})
+
+    def call(self, name: str, template: Any, service: Any, trace: Any) -> Any:
+        from supportagent.domain.errors import ToolError  # noqa: PLC0415
+        from supportagent.ports.tools import ToolResult  # noqa: PLC0415
+
+        self.calls.append(dict(template))
+        if self.people is None:
+            raise ToolError("pagerduty down")  # noqa: TRY003
+        return ToolResult(
+            {"schedule": "pagerduty:P1", "provider": "pagerduty", "oncall": self.people}
+        )
+
+
+def _job_oncall(people: list[dict[str, object]] | None, schedule: str | None) -> list[str]:
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from supportagent.app.rca import RcaCase, RcaJob  # noqa: PLC0415
+    from supportagent.domain.model.catalog import ServiceEntry  # noqa: PLC0415
+
+    job = RcaJob.__new__(RcaJob)
+    tools = _OnCallTools(people)
+    job._service = SimpleNamespace(tools=tools)  # type: ignore[assignment]
+    service = ServiceEntry(name="payroll-api", oncall_schedule=schedule)
+    case = RcaCase(
+        id="case_1",
+        tenant_id="acme",
+        trace_id="tr",
+        service=service,
+        classification="x/y",
+        severity="P2",
+        origin="alert",
+        opened_ts=1,
+    )
+    names = job._oncall(case, service)
+    if schedule:
+        assert tools.calls == [{"schedule": "$service.oncall_schedule"}], "bound from the catalog"
+    return names
+
+
+def test_the_job_reads_who_is_on_call_by_level() -> None:
+    people: list[dict[str, object]] = [
+        {"name": "Bob   Second", "level": 2},
+        {"name": "Ada Lovelace", "level": 1},
+        {"name": "Ada Lovelace", "level": 1},
+        {"name": "Cy " + "x" * 200, "level": 3},
+    ]
+    assert _job_oncall(people, "pagerduty:P1") == ["Ada Lovelace", "Bob Second"]
+    assert _job_oncall(None, "pagerduty:P1") == [], "a failed lookup leaves it out"
+    assert _job_oncall(people, None) == [], "no schedule, no lookup"

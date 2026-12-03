@@ -602,6 +602,41 @@ def test_installer_alerts_only_answers(tmp_path: Path) -> None:
     assert [s["name"] for s in catalog["services"]] == ["trading"]
 
 
+def test_installer_jira_answers(tmp_path: Path) -> None:
+    """ADR-0032: Jira Service Management as the ticket system, from the answers file."""
+    answers = tmp_path / "answers.json"
+    answers.write_text(
+        json.dumps(
+            {
+                "team_name": "Acme",
+                "llm": {"kind": "anthropic", "model_id": "claude-sonnet-4-5-20250929"},
+                "servicenow": {"kind": "none"},
+                "jira": {
+                    "base_url": "https://acme.atlassian.net",
+                    "user": "bot@acme.test",
+                    "token": "jira-token-fake",
+                    "account_id": "acct-bot",
+                    "projects": ["SUP"],
+                    "service_field": "customfield_10050",
+                },
+                "services": [{"name": "payments"}],
+                "admin_password": "pw-1",
+            }
+        )
+    )
+    out = tmp_path / "local"
+    result = CliRunner().invoke(app, ["init", "--dir", str(out), "--answers", str(answers)])
+    assert result.exit_code == 0, result.output
+    env = parse_env((out / ".env").read_text())
+    assert env["JIRA_USER"] == "bot@acme.test" and env["JIRA_API_TOKEN"] == "jira-token-fake"
+    assert "jira-token-fake" not in (out / "supportagent.yaml").read_text(), "secrets by *_env"
+    config = load_config(out / "supportagent.yaml", env)
+    assert config.servicenow is None and config.jira is not None
+    assert config.jira.integration_account_id == "acct-bot" and config.jira.projects == ["SUP"]
+    assert config.jira.service_field == "customfield_10050"
+    assert not config.webhooks, "a ticket system is the intake; no alert webhook was asked for"
+
+
 def test_a_local_model_gets_time_for_onboarding(tmp_path: Path) -> None:
     """A reasoning model reads a whole component: triage's 90 s isn't enough for it."""
     answers = Answers(
