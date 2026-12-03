@@ -88,3 +88,26 @@ def test_enqueue_failure_rolls_back_the_proposal(
         )
     assert _scalar(db, "SELECT COUNT(*) FROM proposals") == 0, "all or nothing"
     assert _scalar(db, "SELECT COUNT(*) FROM outbox") == 0
+
+
+def test_approval_only_connector_never_uses_a_grant(
+    db: Any, uow: Any, clock: Any, ids: Any, events: Any
+) -> None:
+    """BL-053: without takeover detection, even an approved grant covers nothing."""
+    _seed_base(db)
+    _seed_grant(db, id="grnt_1", kind="work_note", scope="scope:A")
+    writer = OutboxWriter(uow=uow, repo=OutboxRepo(uow), ids=ids)
+    gate = GateService(
+        uow=uow,
+        clock=clock,
+        ids=ids,
+        events=events,
+        catalog=_catalog(),
+        ttl=timedelta(hours=1),
+        outbox=writer,
+        approval_only=True,
+    )
+    proposal = gate.submit(CASE_ID, _spec(ActionKind.WORK_NOTE, scope="scope:A"), _trace())
+    assert isinstance(proposal, Proposal)
+    assert proposal.status is ProposalStatus.PENDING_APPROVAL, "a person approves each write"
+    assert _scalar(db, "SELECT COUNT(*) FROM outbox") == 0

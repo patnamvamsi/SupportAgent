@@ -906,6 +906,7 @@ def _build_live_triage(  # noqa: PLR0913 — config plus the injectable ports an
     events = _event_sink(uow, master_key, clock)
     catalog = _catalog_view(config, uow.engine, clock)
     gate = GateService(
+        approval_only=approval_only(config),
         uow=uow,
         clock=clock,
         ids=ids,
@@ -1254,9 +1255,10 @@ def require_connector_supports_mode(config: AppConfig, manifest: ConnectorManife
         return
     limits = limits_for(manifest)
     # ADR-0027: alerts only, nothing is written to a ticket; approved runbook steps act.
-    if not limits.autonomous and manifest is not NO_TICKET_CONNECTOR:
+    # BL-053: a connector that writes but can't see a takeover runs approval-only.
+    if not limits.writes and manifest is not NO_TICKET_CONNECTOR:
         raise ConfigError(  # noqa: TRY003
-            f"mode '{config.mode}' needs a connector with history and marker_read; "
+            f"mode '{config.mode}' needs a connector with marker_read to write at all; "
             f"{manifest.name}: {'; '.join(limits.reasons)}"
         )
     routes = [*config.routing, *([config.default] if config.default else [])]
@@ -1264,6 +1266,18 @@ def require_connector_supports_mode(config: AppConfig, manifest: ConnectorManife
         raise ConfigError(  # noqa: TRY003
             f"comms plans need the customer_notes capability, which {manifest.name} lacks"
         )
+    if any(r.comms for r in routes) and limits.approval_only:
+        raise ConfigError(  # noqa: TRY003
+            f"comms plans send later updates under one approval, which {manifest.name} can't "
+            "allow: without history it can't see a person take the case over (BL-053)"
+        )
+
+
+def approval_only(config: AppConfig) -> bool:
+    """BL-053: the connector writes but can't detect a takeover: no grant covers anything."""
+    if not has_ticket_connector(config):
+        return False
+    return limits_for(connector_manifest(config)).approval_only
 
 
 def _build_servicenow_source(
@@ -1504,6 +1518,7 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
     # so the gate needs the outbox writer, like triage's.
     gate = (
         GateService(
+            approval_only=approval_only(config),
             uow=uow,
             clock=clock,
             ids=ids,
@@ -1818,6 +1833,7 @@ def build_runbook_job(  # noqa: PLR0913 — config plus the worker's ports and s
     events = _event_sink(uow, master_key, clock)
     catalog = _catalog_view(config, engine, clock)
     gate = GateService(
+        approval_only=approval_only(config),
         uow=uow, clock=clock, ids=ids, events=events, catalog=catalog,
         ttl=timedelta(hours=config.proposals.ttl_hours),
         outbox=OutboxWriter(uow=uow, repo=OutboxRepo(uow), ids=ids),
@@ -1918,6 +1934,7 @@ def _housekeeping_jobs(  # noqa: PLR0913 — the worker's shared ports
     """BL-028: ``proposals.expire`` and ``retention.sweep`` (02 §7), each on its own UoW."""
     gate_uow = SqlUnitOfWork(engine)
     gate = GateService(
+        approval_only=approval_only(config),
         uow=gate_uow,
         clock=clock,
         ids=ids,
@@ -4212,6 +4229,7 @@ def api_context_for(  # noqa: PLR0913 — every port the API needs, injectable f
     validate_manifest: Callable[[str], str] | None = None,
     tool_reviews: Callable[[], ToolReviews] | None = None,
     connector_system: TicketSystem = "servicenow",
+    connector_approval_only: bool = False,
 ) -> ApiContext:
     """The API's per-request factories over one engine (10-wp WP-012/013).
 
@@ -4233,7 +4251,13 @@ def api_context_for(  # noqa: PLR0913 — every port the API needs, injectable f
     def approvals() -> ApprovalService:
         uow, events = _ports()
         gate = GateService(
-            uow=uow, clock=clock, ids=ids, events=events, catalog=catalog, ttl=proposal_ttl
+            approval_only=connector_approval_only,
+            uow=uow,
+            clock=clock,
+            ids=ids,
+            events=events,
+            catalog=catalog,
+            ttl=proposal_ttl,
         )
         writer = OutboxWriter(uow=uow, repo=OutboxRepo(uow), ids=ids)
         return ApprovalService(
@@ -4430,6 +4454,7 @@ def build_api_context(
             config, engine=engine, clock=clock, ids=UlidIdGenerator()
         ),
         connector_system=ticket_system(config),
+        connector_approval_only=approval_only(config),
         tool_reviews=(
             (lambda: tool_reviews_for(config, engine, clock, master_key=key))
             if config.tools.bindings
