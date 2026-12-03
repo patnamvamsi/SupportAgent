@@ -185,7 +185,7 @@ CREATE TABLE versions (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, artifact TE
 
 ## 3. Payload encryption
 
-`alerts` raw payloads and `events.payload_enc` are encrypted with **AES-256-GCM** under a per-tenant data key. The data key is wrapped by a master key from `SA_MASTER_KEY_ENV` (or a KMS adapter, v0.3). Format: `version(1 byte) | nonce(12) | ciphertext | tag(16)`. Raw alert payloads live in the `blobs` table (`key TEXT PK, tenant_id, data BLOB`). Crypto-shredding deletes the tenant's wrapped data key from `tenant_keys(tenant_id PK, wrapped_key, created_ts)`. Library: `cryptography` (AESGCM).
+`alerts` raw payloads and `events.payload_enc` are encrypted with **AES-256-GCM** under a per-tenant data key. The data key is wrapped by a master key from `SA_MASTER_KEY_ENV`, or unwrapped at start by a cloud KMS (`SA_MASTER_KEY_KMS` and `SA_MASTER_KEY_WRAPPED`, [ADR-0030](../adr/0030-kms-wrapped-master-key.md)). Format: `version(1 byte) | nonce(12) | ciphertext | tag(16)`. Raw alert payloads live in the `blobs` table (`key TEXT PK, tenant_id, data BLOB`). Crypto-shredding deletes the tenant's wrapped data key from `tenant_keys(tenant_id PK, wrapped_key, created_ts)`. Library: `cryptography` (AESGCM).
 
 ---
 

@@ -58,3 +58,12 @@ volumeMounts:
   - {name: local, mountPath: /app/local}
   - {name: tmp, mountPath: /tmp}
 {{- end -}}
+
+{{/* The pod's service account: the one created, the one named, or the namespace default. */}}
+{{- define "supportagent.serviceAccount" -}}
+{{- if .Values.serviceAccount.create -}}
+{{ .Values.serviceAccount.name | default (include "supportagent.fullname" .) }}
+{{- else -}}
+{{ .Values.serviceAccount.name | default "default" }}
+{{- end -}}
+{{- end -}}

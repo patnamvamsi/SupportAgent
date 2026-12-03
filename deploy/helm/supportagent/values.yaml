@@ -70,6 +70,14 @@ securityContext:
   readOnlyRootFilesystem: true
   capabilities: {drop: ["ALL"]}
 
+# A service account for the pod. To unwrap a KMS-wrapped master key on EKS
+# (ADR-0030), annotate it with the IAM role that may kms:Decrypt that one key:
+#   annotations: {eks.amazonaws.com/role-arn: arn:aws:iam::111122223333:role/supportagent}
+serviceAccount:
+  create: false
+  name: ""
+  annotations: {}
+
 nodeSelector: {}
 tolerations: []
 affinity: {}

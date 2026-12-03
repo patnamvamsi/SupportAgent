@@ -115,6 +115,7 @@ from supportagent.adapters.gitsource.history import GitHistory
 from supportagent.adapters.gitsource.reader import GitHubReader, read_local
 from supportagent.adapters.identity.oidc import OIDCClient
 from supportagent.adapters.install import probes as _probes
+from supportagent.adapters.kms import unwrapper_for as kms_unwrapper_for
 from supportagent.adapters.knowledge.confluence import (
     ConfluenceLoad,
     export_confluence_space,
@@ -256,10 +257,11 @@ from supportagent.app.webhooks import (
     WebhookSource,
 )
 from supportagent.config.loader import (
+    check_master_key,
     load_config_default,
     load_config_offline,
     load_fault_injection_default,
-    load_master_key_default,
+    load_master_key_source_default,
     load_system_manifest,
     load_system_manifest_default,
     plugins_dir_override,
@@ -1092,8 +1094,28 @@ def _build_shadow_runner(  # noqa: PLR0913 — config plus the injectable ports
     )
 
 
+_UNWRAPPED: dict[tuple[str, str, bytes], bytes] = {}
+
+
+def resolve_master_key() -> bytes:
+    """The master key: raw from ``SA_MASTER_KEY_ENV``, or unwrapped by a cloud KMS (ADR-0030).
+
+    A wrapped key is unwrapped once per process, and checked to be 32 bytes.
+    """
+    source = load_master_key_source_default()
+    if isinstance(source, bytes):
+        return source
+    cache_key = (source.provider, source.key_ref, source.ciphertext)
+    if cache_key not in _UNWRAPPED:
+        unwrapper = kms_unwrapper_for(source.provider, source.key_ref, source.region)
+        _UNWRAPPED[cache_key] = check_master_key(
+            unwrapper.unwrap(source.ciphertext), source=f"the {source.provider} KMS key"
+        )
+    return _UNWRAPPED[cache_key]
+
+
 def _event_sink(uow: SqlUnitOfWork, master_key: bytes | None, clock: Clock) -> SqlEventSink:
-    key = master_key if master_key is not None else load_master_key_default()
+    key = master_key if master_key is not None else resolve_master_key()
     return SqlEventSink(uow=uow, cipher=Aead(master_key=key, keys=SqlKeyStore(uow), clock=clock))
 
 
@@ -1527,7 +1549,7 @@ def record_control_command[T](  # noqa: PLR0913 — the column, then the action
     master_key: bytes | None = None,
 ) -> T:
     """Run one ``control bind-record|unbind-record`` action with its audit events committed."""
-    secret_key = master_key if master_key is not None else load_master_key_default()
+    secret_key = master_key if master_key is not None else resolve_master_key()
     engine = make_engine(config.database.url.get_secret_value())
     try:
         binding, uow = build_record_binding(
@@ -1548,7 +1570,7 @@ def _record_control(config: AppConfig, master_key: bytes | None = None) -> Recor
     def dsns() -> dict[str, str]:
         if not Path(config.onboarding.credentials_vault).exists():
             return {}
-        key = master_key if master_key is not None else load_master_key_default()
+        key = master_key if master_key is not None else resolve_master_key()
         return {
             cred.request.removeprefix(RECORDS_PREFIX): cred.secret
             for cred in credential_vault(config, key).all()
@@ -1566,7 +1588,7 @@ def control_command[T](
     transport: httpx.BaseTransport | None = None,
 ) -> T:
     """Run one ``control`` action with its audit events committed."""
-    key = master_key if master_key is not None else load_master_key_default()
+    key = master_key if master_key is not None else resolve_master_key()
     engine = make_engine(config.database.url.get_secret_value())
     try:
         binding, uow = build_control_binding(
@@ -1623,7 +1645,7 @@ class _VaultControl:
         config = self._config
         stored = None
         if Path(config.onboarding.credentials_vault).exists():
-            key = self._key if self._key is not None else load_master_key_default()
+            key = self._key if self._key is not None else resolve_master_key()
             stored = credential_vault(config, key).get(CONTROL_REQUEST)
         if stored is None:
             raise ExternalServiceError(  # noqa: TRY003
@@ -1958,7 +1980,7 @@ def build_worker(  # noqa: PLR0913 — config plus the test seams
     require_connector_supports_mode(config, connector_manifest(config))
     clock = clock if clock is not None else SystemClock()
     ids = ids if ids is not None else UlidIdGenerator()
-    key = master_key if master_key is not None else load_master_key_default()
+    key = master_key if master_key is not None else resolve_master_key()
     runner_uow = SqlUnitOfWork(engine)
     runner: ShadowRunner | TriageRunner
     if config.mode == "assisted" and config.servicenow is not None:
@@ -2641,7 +2663,7 @@ def save_doctor_report(
 
 def request_default_grants(config: AppConfig, *, master_key: bytes | None = None) -> list[str]:
     """``doctor --setup``: write the default T1 grant requests (ARCH §6.4); idempotent."""
-    key = master_key if master_key is not None else load_master_key_default()
+    key = master_key if master_key is not None else resolve_master_key()
     engine = make_engine(config.database.url.get_secret_value())
     try:
         uow = SqlUnitOfWork(engine)
@@ -4284,7 +4306,7 @@ def build_api_context(
 ) -> ApiContext:
     """The API's wiring from config (10-wp WP-012). ``identity`` overrides OIDC (FakeOIDC)."""
     clock = SystemClock()
-    key = master_key if master_key is not None else load_master_key_default()
+    key = master_key if master_key is not None else resolve_master_key()
     provider: IdentityProvider = identity or OIDCClient(
         issuer=config.identity.oidc_issuer,
         client_id=config.identity.client_id.get_secret_value(),
@@ -4445,7 +4467,7 @@ def _webhook_sources(config: AppConfig) -> dict[str, WebhookSource]:
 
 def request_grants_from_config(config: AppConfig, *, master_key: bytes | None = None) -> list[str]:
     """``grants request --from config``: expand patterns, write ``requested`` rows (ARCH §6.4)."""
-    key = master_key if master_key is not None else load_master_key_default()
+    key = master_key if master_key is not None else resolve_master_key()
     catalog = _build_catalog(config)
     engine = make_engine(config.database.url.get_secret_value())
     try:
@@ -4528,7 +4550,7 @@ def request_sop_auto(  # noqa: PLR0913 — config, the step, its conditions and 
         )
     if step.stale:
         raise ConfigError(f"{step.doc_id} is stale; review the SOP first")  # noqa: TRY003
-    key = master_key if master_key is not None else load_master_key_default()
+    key = master_key if master_key is not None else resolve_master_key()
     own = engine is None
     db = engine if engine is not None else make_engine(config.database.url.get_secret_value())
     try:
@@ -6149,7 +6171,7 @@ def bound_credentials(config: AppConfig, master_key: bytes | None) -> dict[str, 
     out: dict[str, dict[str, str]] = {}
     if not Path(config.onboarding.credentials_vault).exists():
         return out  # nothing bound: no master key needed
-    key = master_key if master_key is not None else load_master_key_default()
+    key = master_key if master_key is not None else resolve_master_key()
     for cred in credential_vault(config, key).all():
         out.setdefault(cred.backend, {})[cred.target] = cred.secret
     return out
@@ -6238,7 +6260,7 @@ def _with_binding[T](
 ) -> T:
     own = engine is None
     db = engine if engine is not None else make_engine(config.database.url.get_secret_value())
-    key = master_key if master_key is not None else load_master_key_default()
+    key = master_key if master_key is not None else resolve_master_key()
     try:
         return run(build_access_binding(config, engine=db, master_key=key, clock=clock))
     finally:

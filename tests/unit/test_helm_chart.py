@@ -79,7 +79,8 @@ def test_helm_template_renders() -> None:
     assert {"/app/supportagent.yaml", "/app/catalog", "/app/local", "/tmp"} <= mounts  # noqa: S108
     pvc = _one(docs, "PersistentVolumeClaim")
     assert pvc["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep", "the vault"
-    assert not [d for d in docs if d["kind"] == "Ingress"]
+    assert not [d for d in docs if d["kind"] in {"Ingress", "ServiceAccount"}]
+    assert pod["serviceAccountName"] == "default"
 
     sqlite = _render(
         "database.mode=sqlite",
@@ -87,6 +88,8 @@ def test_helm_template_renders() -> None:
         "ingress.enabled=true",
         "ingress.tlsSecret=sa-tls",
         "image.digest=sha256:" + "a" * 64,
+        "serviceAccount.create=true",
+        "serviceAccount.annotations.eks\\.amazonaws\\.com/role-arn=arn:aws:iam::1:role/sa",
     )
     pod = _one(sqlite, "Deployment")["spec"]["template"]["spec"]
     assert [c["name"] for c in pod["initContainers"]] == ["restore", "migrate"]
@@ -96,6 +99,11 @@ def test_helm_template_renders() -> None:
     assert {"name": "SUPPORTAGENT_DB_URL", "value": "sqlite:////app/local/supportagent.db"} in (
         app["env"]
     )
+    account = _one(sqlite, "ServiceAccount")
+    assert account["metadata"]["annotations"] == {
+        "eks.amazonaws.com/role-arn": "arn:aws:iam::1:role/sa"
+    }
+    assert pod["serviceAccountName"] == account["metadata"]["name"], "IRSA for KMS (ADR-0030)"
     ingress = _one(sqlite, "Ingress")
     assert ingress["spec"]["tls"][0]["secretName"] == "sa-tls"
 

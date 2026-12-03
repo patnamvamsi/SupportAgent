@@ -22,6 +22,7 @@ The image runs as uid 10001 and listens on port 8000. It carries everything the 
 | Config | `supportagent.yaml` at `/app/supportagent.yaml` | Start from [`supportagent.example.yaml`](../../supportagent.example.yaml). It names environment variables (`*_env`) and never holds secrets. |
 | Catalog | your services at `/app/catalog/services.yaml` | Start from [`catalog/services.example.yaml`](../../catalog/services.example.yaml). |
 | Secrets | environment variables from your secret manager | The ones your config names, plus `SA_MASTER_KEY_ENV` (64 hex characters, `openssl rand -hex 32`). Keep the master key out of database backups; without it, sealed credentials can't be read. |
+| *Or* a KMS-wrapped master key | AWS KMS ([ADR-0030](../adr/0030-kms-wrapped-master-key.md)) | Keep the plaintext key out of your secret store: see **The master key in AWS KMS** below. |
 | A writable volume | `/app/local`, persistent, writable by uid 10001 | It holds the credential vault, the onboarding workspace, installed plugins and fetched plugin catalogues. A few MB. |
 | Sign-in | an OIDC provider | Keycloak, Okta, Entra ID, Google. Set the redirect URL to `https://<your host>/auth/callback`. |
 | TLS | your ingress or load balancer | Serve only over HTTPS. With an `https:` redirect URL, session cookies are marked secure. |
@@ -121,6 +122,30 @@ spec:
 ```
 
 Put a Service and your Ingress (with TLS) in front of port 8000.
+
+## The master key in AWS KMS
+
+Instead of `SA_MASTER_KEY_ENV`, keep the master key wrapped by a KMS key that only the instance's role may use to decrypt:
+
+```bash
+openssl rand 32 > master.key                     # the 32-byte key; delete it once wrapped
+aws kms encrypt --key-id alias/supportagent --plaintext fileb://master.key \
+  --query CiphertextBlob --output text           # base64: the wrapped key
+shred -u master.key
+```
+
+Then give the instance these variables instead of `SA_MASTER_KEY_ENV`:
+- `SA_MASTER_KEY_KMS=aws:alias/supportagent`, or the key's ARN.
+- `SA_MASTER_KEY_WRAPPED=<that base64>`.
+- `SA_MASTER_KEY_KMS_REGION`, optional.
+
+Its IAM role needs `kms:Decrypt` on that key only. It unwraps the key once at start; if KMS refuses, it doesn't start.
+- **EKS:** give the role through IRSA, with the chart's `serviceAccount.create=true` and the role ARN in `serviceAccount.annotations`.
+- **ECS:** use the task role.
+
+To move an existing instance to KMS, wrap the key it already uses, the same 64 hex characters as bytes (`xxd -r -p`). A new key would make its sealed data unreadable.
+
+Google Cloud KMS and Azure Key Vault are reserved names (`gcp:`, `azure:`) for the same interface; they aren't supported yet.
 
 ## Managed container platforms
 

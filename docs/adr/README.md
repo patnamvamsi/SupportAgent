@@ -33,6 +33,7 @@ The spec in [../spec/ARCHITECTURE.md](../spec/ARCHITECTURE.md) is frozen for the
 | [0027](0027-recovery-runbooks-and-write-actions.md) | Recovery runbooks from resolved cases, and the first write actions | accepted |
 | [0028](0028-signed-audit-reports.md) | Signed audit reports | accepted |
 | [0029](0029-tool-onboarding.md) | A bound tool runs only once it is reviewed, evaluated and approved | accepted |
+| [0030](0030-kms-wrapped-master-key.md) | The master key, wrapped by a cloud KMS (AWS first, extendable) | accepted |
 
 ## Naming
 

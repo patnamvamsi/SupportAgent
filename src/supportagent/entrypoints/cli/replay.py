@@ -20,8 +20,8 @@ from pathlib import Path
 import typer
 
 from supportagent.app.replay import ReplayView, summarize
-from supportagent.bootstrap import replay_trace
-from supportagent.config.loader import load_config_default, load_master_key_default
+from supportagent.bootstrap import replay_trace, resolve_master_key
+from supportagent.config.loader import load_config_default
 from supportagent.domain.errors import (
     ConfigError,
     DomainValidationError,
@@ -85,7 +85,7 @@ def replay(
     """Replay one trace: an ordered event timeline with tokens and latencies."""
     try:
         app_config = load_config_default(config)
-        master_key = load_master_key_default()
+        master_key = resolve_master_key()
     except ConfigError as exc:
         typer.echo(f"config error: {exc}", err=True)
         raise typer.Exit(2) from exc
