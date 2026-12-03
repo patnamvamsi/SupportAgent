@@ -34,6 +34,7 @@ The spec in [../spec/ARCHITECTURE.md](../spec/ARCHITECTURE.md) is frozen for the
 | [0028](0028-signed-audit-reports.md) | Signed audit reports | accepted |
 | [0029](0029-tool-onboarding.md) | A bound tool runs only once it is reviewed, evaluated and approved | accepted |
 | [0030](0030-kms-wrapped-master-key.md) | The master key, wrapped by a cloud KMS (AWS first, extendable) | accepted |
+| [0031](0031-v1-headline-trust.md) | v1.0's headline is a trustworthy agent; the measured value delta moves to 1.x | accepted |
 
 ## Naming
 

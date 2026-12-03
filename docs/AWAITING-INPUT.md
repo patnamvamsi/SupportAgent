@@ -4,15 +4,10 @@ Items that need the maintainer's decision or resources. The work packages carry 
 
 ## Open
 
-### A design partner for the v1.0 value story (2026-12-02)
+### A design partner for the 1.x value story (2026-12-03)
 
-- **What's needed:** where the assisted treatment/control split (WP-309, C22) runs. The v1.0 exit demo is its delta in MTTA, time-to-first-update and MTTR, with confidence intervals. The holdout (BL-037) and WP-301 need a partner's incident corpus too.
-- **Done meanwhile:** v0.2 shipped without one (0.2.0); the v0.3 refinement pass (`tech-spec 1.3.0`) orders the packages that need no partner first: WP-304, WP-303, WP-302, WP-305, WP-306.
-- **Your call:** a partner, or another way to show value at v1.0 (the proving ground alone has one operator and no control arm, so its confidence intervals would be wide). Unblocks WP-309, WP-301 and WP-308's exit demo.
-
-### The second ticket adapter (2026-12-02)
-
-- **What's needed:** which ticket system WP-307 adds. Zendesk was the plan; alert intake already proves a second intake, so the choice can follow the partner (Jira Service Management, PagerDuty and Opsgenie incidents are the usual alternatives).
+- **What's needed:** a team that runs the assisted treatment/control split (WP-309, C22) on its services and lends its incident history for the holdout (BL-037, WP-301).
+- **Decided meanwhile (ADR-0031):** v1.0 ships as "safe to let an agent act". The partner starts the 1.x value-story milestone; it no longer blocks v1.0.
 
 ### The name (2026-11-20)
 
@@ -34,6 +29,13 @@ Items that need the maintainer's decision or resources. The work packages carry 
 - **Your call:**
   - The API token was pasted in chat, so it is in the session transcript. Consider revoking it and keeping a fresh one only in the deployment's `.env`.
   - None of the 3 pages has a `hypothesis-<id>` or `service-<name>` label yet. They are read as internal guidance for every service and suggest no checks.
+
+## Resolved (2026-12-03)
+
+- **The v1.0 headline:** "safe to let an agent act" ([ADR-0031](adr/0031-v1-headline-trust.md)); the measured value delta moves to a 1.x milestone started by a design partner.
+- **The second ticket adapter:** Jira Service Management (WP-307).
+- **WP-305 part 2 (several tenants in one deployment):** deferred until the hosted offering is designed; one instance per system stays the shape.
+- **The KMS provider:** AWS KMS first, extendable to Google Cloud and Azure ([ADR-0030](adr/0030-kms-wrapped-master-key.md)).
 
 ## Resolved (2026-11-21)
 

@@ -164,7 +164,14 @@ The original v0.2 ("support analyst with hands": job re-runs, service requests a
 **Phase 11 — Prompt/KB evolution (Weeks 19–21), optional.** C14 is a **research track**. It is in scope by requirement but is **not a v1.0 exit criterion**, and it is the first thing to slip if the schedule tightens. Pipeline: feedback → candidate patch → full eval gate **incl. the time + signature holdout** with per-case diff → approval → versioned deploy → drift monitor → one-command rollback.
 **Moved here from v0.2 (ADR-0022 §8):** the assisted treatment/control split (C22) and service requests (C7), both waiting on a ticket-driven partner deployment.
 **Phase 12 — Hardening (Weeks 22–24).** Hardened tool-onboarding workflow (trust review + required eval cases); prompt-injection canary suite (**incl. inbound-ticket-body canaries**); audit/compliance pack (any trace → full audit report); **multi-tenant operation** (tenant_id in schema since v0.0); **Helm chart**; second inbound adapter (Zendesk); v1.0 release.
-**Exit = v1.0 demo (the value story):** the **assisted treatment-vs-control delta** in MTTA, time-to-first-customer-update and MTTR on the partner's services, with confidence intervals (C22, ARCH §8.4); INV-01..06 green on both engines; a full audit report generated from any trace. *If C14 shipped:* a prompt patch derived from feedback passes the holdout-gated eval, deploys versioned, and rolls back with one command. That is a bonus, not the headline.
+**Exit = v1.0 demo ("safe to let an agent act", [ADR-0031](../adr/0031-v1-headline-trust.md)):**
+- INV-01..06 are green on both engines, the injection canary matrix is green, and every SQL statement is tenant-scoped.
+- On the proving ground, in assisted mode, a real incident goes from the alert to triage, RCA, an approved and verified runbook step and the recorded outcome. Its **signed audit report verifies offline** against the published key. The same scenario runs on System D in CI.
+- It installs by Helm or Compose, with a KMS-wrapped master key.
+- A Jira Service Management adapter passes the ticket contract suites.
+- The shadow counterfactual from the proving ground and System D is reported as supporting evidence, never as the value number.
+
+**After v1.0, the value story (1.x, when a design partner agrees):** the **assisted treatment-vs-control delta** in MTTA, time-to-first-customer-update and MTTR, with confidence intervals (C22, ARCH §8.4). WP-309, and WP-301 if C14 is pursued.
 
 ---
 
