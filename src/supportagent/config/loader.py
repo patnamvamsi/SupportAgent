@@ -10,9 +10,11 @@ resolved into ``SecretStr`` values before the pydantic models in
 
 from __future__ import annotations
 
+import base64
 import copy
 import os
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -164,6 +166,68 @@ def load_master_key(env: Mapping[str, str]) -> bytes:
 def load_master_key_default() -> bytes:
     """Entry-point convenience: read the master key from the process env (05 §6)."""
     return load_master_key(os.environ)
+
+
+_KMS_ENV_VAR = "SA_MASTER_KEY_KMS"
+_WRAPPED_ENV_VAR = "SA_MASTER_KEY_WRAPPED"
+_KMS_REGION_ENV_VAR = "SA_MASTER_KEY_KMS_REGION"
+
+
+@dataclass(frozen=True, slots=True)
+class WrappedMasterKey:
+    """ADR-0030: the master key as a cloud KMS ciphertext, to be unwrapped at start."""
+
+    provider: str
+    key_ref: str
+    ciphertext: bytes
+    region: str | None = None
+
+
+def load_master_key_source(env: Mapping[str, str]) -> bytes | WrappedMasterKey:
+    """The master key: raw (``SA_MASTER_KEY_ENV``) or KMS-wrapped (ADR-0030).
+
+    Wrapped: ``SA_MASTER_KEY_KMS`` names the provider and key
+    (``aws:alias/supportagent``), ``SA_MASTER_KEY_WRAPPED`` holds the
+    ciphertext (base64), and ``SA_MASTER_KEY_KMS_REGION`` optionally the region.
+    Setting both forms is refused: which key is meant would be a guess.
+    """
+    kms = (env.get(_KMS_ENV_VAR) or "").strip()
+    if not kms:
+        return load_master_key(env)
+    if (env.get(_MASTER_KEY_ENV_VAR) or "").strip():
+        raise ConfigError(  # noqa: TRY003
+            f"set {_MASTER_KEY_ENV_VAR} or {_KMS_ENV_VAR}, not both (ADR-0030)"
+        )
+    provider, sep, key_ref = kms.partition(":")
+    if not sep or not provider or not key_ref:
+        raise ConfigError(  # noqa: TRY003
+            f"{_KMS_ENV_VAR} is <provider>:<key>, e.g. aws:alias/supportagent (got {kms!r})"
+        )
+    wrapped = (env.get(_WRAPPED_ENV_VAR) or "").strip()
+    try:
+        ciphertext = base64.b64decode(wrapped, validate=True)
+    except ValueError as exc:
+        raise ConfigError(f"{_WRAPPED_ENV_VAR} must be base64: {exc}") from exc  # noqa: TRY003
+    if not ciphertext:
+        raise ConfigError(  # noqa: TRY003
+            f"{_KMS_ENV_VAR} is set: put the wrapped key (base64) in {_WRAPPED_ENV_VAR}"
+        )
+    region = (env.get(_KMS_REGION_ENV_VAR) or "").strip() or None
+    return WrappedMasterKey(provider.strip(), key_ref.strip(), ciphertext, region)
+
+
+def load_master_key_source_default() -> bytes | WrappedMasterKey:
+    """Entry-point convenience: the master key's source from the process env (05 §6)."""
+    return load_master_key_source(os.environ)
+
+
+def check_master_key(key: bytes, *, source: str) -> bytes:
+    """A master key from any source is exactly 32 bytes (AES-256-GCM)."""
+    if len(key) != _MASTER_KEY_LEN:
+        raise ConfigError(  # noqa: TRY003
+            f"{source} must give exactly {_MASTER_KEY_LEN} bytes (AES-256-GCM), got {len(key)}"
+        )
+    return key
 
 
 def _load_yaml_file(path: Path) -> dict[str, Any]:

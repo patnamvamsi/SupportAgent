@@ -42,6 +42,9 @@ forbidden_modules =
     yaml
     # ADR-0026: Git history is read in adapters/gitsource only.
     dulwich
+    # ADR-0030: the AWS SDK is imported in adapters/kms only.
+    boto3
+    botocore
 
 [importlinter:contract:ports-protocol-only]
 name = ports-protocol-only
@@ -80,6 +83,9 @@ forbidden_modules =
     yaml
     # ADR-0026: Git history is read in adapters/gitsource only.
     dulwich
+    # ADR-0030: the AWS SDK is imported in adapters/kms only.
+    boto3
+    botocore
 
 [importlinter:contract:app-no-adapters]
 name = app-no-adapters
@@ -112,6 +118,7 @@ modules =
     supportagent.adapters.install
     supportagent.adapters.gitsource
     supportagent.adapters.pii
+    supportagent.adapters.kms
 
 [importlinter:contract:adapters-no-app]
 name = adapters-no-app
@@ -209,3 +216,23 @@ source_modules =
     supportagent.adapters.tools
 forbidden_modules =
     dulwich
+
+[importlinter:contract:kms-sdk-private]
+name = kms-sdk-private
+type = forbidden
+# ADR-0030: a cloud KMS SDK is imported in adapters/kms only; bootstrap wires it.
+allow_indirect_imports = True
+source_modules =
+    supportagent.app
+    supportagent.config
+    supportagent.evals
+    supportagent.entrypoints
+    supportagent.bootstrap
+    supportagent.adapters.files
+    supportagent.adapters.db
+    supportagent.adapters.tools
+    supportagent.adapters.crypto
+    supportagent.adapters.llm
+forbidden_modules =
+    boto3
+    botocore

@@ -15,8 +15,13 @@ from pathlib import Path
 
 import typer
 
-from supportagent.bootstrap import audit_public_key, audit_report, verify_audit_report
-from supportagent.config.loader import load_config_default, load_master_key_default
+from supportagent.bootstrap import (
+    audit_public_key,
+    audit_report,
+    resolve_master_key,
+    verify_audit_report,
+)
+from supportagent.config.loader import load_config_default
 from supportagent.config.schema import AppConfig
 from supportagent.domain.errors import ConfigError, ExternalServiceError, NotFound
 
@@ -27,7 +32,7 @@ _CONFIG_HELP = "Path to supportagent.yaml (02 §1)."
 
 def _load(config: Path) -> tuple[AppConfig, bytes]:
     try:
-        return load_config_default(config), load_master_key_default()
+        return load_config_default(config), resolve_master_key()
     except ConfigError as exc:
         typer.echo(f"config error: {exc}", err=True)
         raise typer.Exit(2) from exc

@@ -19,14 +19,15 @@ RUN uv venv /venv
 # Dependencies only — the project is not installed yet, so this layer is
 # independent of src/. UV_PROJECT_ENVIRONMENT points `uv sync` at /venv
 # (VIRTUAL_ENV is a pip convention that uv ignores).
-RUN UV_PROJECT_ENVIRONMENT=/venv uv sync --frozen --no-dev --no-install-project
+# ADR-0030: the image carries the AWS KMS client, so a wrapped master key works anywhere.
+RUN UV_PROJECT_ENVIRONMENT=/venv uv sync --frozen --no-dev --extra aws --no-install-project
 COPY src ./src
 # Authoring machines may hand us source files that are not world-readable
 # (umask 077); normalize before the project wheel is built from them.
 RUN chmod -R a+rX /app
 # Install the project itself, non-editable: the wheel lands in
 # /venv/site-packages, so the runtime stage needs the venv and nothing else.
-RUN UV_PROJECT_ENVIRONMENT=/venv uv sync --frozen --no-dev --no-editable
+RUN UV_PROJECT_ENVIRONMENT=/venv uv sync --frozen --no-dev --extra aws --no-editable
 
 FROM python:3.12-slim AS runtime
 ENV PYTHONUNBUFFERED=1 \

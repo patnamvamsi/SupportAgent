@@ -38,6 +38,9 @@ dependencies = [
 # ADR-0021 §4a: PII detection for transaction tracing; also needs a spaCy model
 # (python -m spacy download en_core_web_lg). Imported only when pii.engine is presidio.
 pii = ["presidio-analyzer>=2.2.366"]
+aws = [
+    "boto3>=1.34",
+]
 
 [dependency-groups]
 dev = [
@@ -55,6 +58,7 @@ dev = [
     "pip-audit>=2.7",
     "types-pyyaml>=6.0.12.20240311",
     "mcp==2.3.0",
+    "boto3>=1.34",
 ]
 
 [project.scripts]

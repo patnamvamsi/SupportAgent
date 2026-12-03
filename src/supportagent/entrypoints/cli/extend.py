@@ -21,14 +21,11 @@ from supportagent.bootstrap import (
     distill_runbook,
     evaluate_tool_binding,
     incident_scenario,
+    resolve_master_key,
     validate_pack,
     write_scaffold,
 )
-from supportagent.config.loader import (
-    load_config_default,
-    load_config_offline,
-    load_master_key_default,
-)
+from supportagent.config.loader import load_config_default, load_config_offline
 from supportagent.domain.errors import ConfigError
 
 _CONFIG = typer.Option(Path("supportagent.example.yaml"), "--config", help="Config file.")
@@ -179,7 +176,7 @@ def tool_eval(
     """
     try:
         app_config = load_config_default(config)
-        view = evaluate_tool_binding(app_config, load_master_key_default(), capability, by=by)
+        view = evaluate_tool_binding(app_config, resolve_master_key(), capability, by=by)
     except ConfigError as exc:
         typer.echo(f"config error: {exc}", err=True)
         raise typer.Exit(2) from exc
