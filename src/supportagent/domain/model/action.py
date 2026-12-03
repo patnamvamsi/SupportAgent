@@ -11,12 +11,15 @@ from supportagent.domain.hashing import _reject_floats
 from supportagent.domain.kinds import ActionKind
 from supportagent.domain.model.base import DomainModel
 
+#: The ticket connectors a target can name (ADR-0032).
+TicketSystem = Literal["servicenow", "jira"]
+
 
 class TargetRef(DomainModel):
     """Where the action acts (01 §4)."""
 
     service: str
-    system: Literal["servicenow", "airflow", "gha", "pager", "email", "docker", "records"]
+    system: Literal["servicenow", "jira", "airflow", "gha", "pager", "email", "docker", "records"]
     ref: str
 
 

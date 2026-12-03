@@ -39,18 +39,20 @@ def validate_bundle(
         _row_issues(row, f"routing[{index}]", known_labels, issues)
     if cfg.default is not None:
         _row_issues(cfg.default, "default", known_labels, issues)
-    # BL-035: every mapped ServiceNow category names a taxonomy label.
-    mapping = cfg.servicenow.classification_map if cfg.servicenow is not None else {}
+    # BL-035: every mapped category names a taxonomy label (ServiceNow, or Jira, ADR-0032).
+    section = "jira" if cfg.jira is not None else "servicenow"
+    connector = cfg.jira if cfg.jira is not None else cfg.servicenow
+    mapping = connector.classification_map if connector is not None else {}
     for key, label in sorted(mapping.items()):
         if label not in known_labels:
             issues.append(
                 ConfigIssue(
-                    code="servicenow.map-label-unknown",
+                    code=f"{section}.map-label-unknown",
                     message=(
                         f"classification_map '{key}' -> '{label}': not a label "
                         "in the classification taxonomy"
                     ),
-                    path=f"servicenow.classification_map.{key}",
+                    path=f"{section}.classification_map.{key}",
                 )
             )
     # `catalog` and `hypotheses` are consumed by the doctor (ARCH §12) once it

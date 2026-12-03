@@ -115,6 +115,14 @@ from supportagent.adapters.gitsource.history import GitHistory
 from supportagent.adapters.gitsource.reader import GitHubReader, read_local
 from supportagent.adapters.identity.oidc import OIDCClient
 from supportagent.adapters.install import probes as _probes
+from supportagent.adapters.jira import (
+    JIRA_MANIFEST,
+    JiraAuth,
+    JiraHTTP,
+    JiraSemantics,
+    JiraServiceManagement,
+)
+from supportagent.adapters.jira import build_client as build_jira_client
 from supportagent.adapters.kms import unwrapper_for as kms_unwrapper_for
 from supportagent.adapters.knowledge.confluence import (
     ConfluenceLoad,
@@ -275,6 +283,7 @@ from supportagent.config.schema import (
     Tools,
 )
 from supportagent.config.schema import BasicAuth as BasicAuthConfig
+from supportagent.config.schema import Jira as JiraConfig
 from supportagent.config.schema import ServiceNow as ServiceNowConfig
 from supportagent.config.system_manifest import Budget as ManifestBudget
 from supportagent.config.system_manifest import ConfluenceSpace, GitSource, SystemManifest
@@ -320,6 +329,7 @@ from supportagent.domain.hashing import JsonValue
 from supportagent.domain.ids import IdPrefix
 from supportagent.domain.incident_map import Catalogue, IncidentMap, PastIncident, catalogue
 from supportagent.domain.knowledge import DocChunk, DocMeta, KnowledgeIndex, chunk_document
+from supportagent.domain.model.action import TicketSystem
 from supportagent.domain.model.alert import AlertEvent
 from supportagent.domain.model.calibration import (
     CalibrationCountRow,
@@ -732,10 +742,14 @@ def build_ticket_sink(
     never repeats an ambiguous journal append (``RetryingTicketSink``).
     Alerts only (no connector): :class:`NoTicketSink`.
     """
-    if config.servicenow is None:
+    if not has_ticket_connector(config):
         return NoTicketSink()
-    sink: TicketSink = ServiceNowSink(
-        http=_servicenow_http(config, clock=clock, transport=transport, max_tries=1)
+    sink: TicketSink = (
+        _jira_connector(config, transport=transport, max_tries=1)
+        if config.jira is not None
+        else ServiceNowSink(
+            http=_servicenow_http(config, clock=clock, transport=transport, max_tries=1)
+        )
     )
     faults = load_fault_injection_default() & SINK_FAULTS
     if faults:
@@ -760,10 +774,14 @@ def outbox_claim_budget_s(config: AppConfig, *, clock: Clock) -> float:
     gives the bound. Alerts only, a claim is one system step: its reconciling
     read and its call, each within the control timeout.
     """
-    if config.servicenow is None:
+    if not has_ticket_connector(config):
         return 2 * config.control.timeout_s
-    http = _servicenow_http(config, clock=clock, max_tries=1).worst_case_s
-    retry = RetryingTicketSink(ServiceNowSink(http=_servicenow_http(config, clock=clock)))
+    if config.jira is not None:
+        http = _jira_http(config.jira, max_tries=1).worst_case_s
+        retry = RetryingTicketSink(_jira_connector(config))
+    else:
+        http = _servicenow_http(config, clock=clock, max_tries=1).worst_case_s
+        retry = RetryingTicketSink(ServiceNowSink(http=_servicenow_http(config, clock=clock)))
     reconcile = retry.worst_case_s(http)
     send = max(retry.worst_case_s(http), retry.worst_case_s(_UPDATE_REQUESTS * http))
     return reconcile + send
@@ -898,6 +916,7 @@ def _build_live_triage(  # noqa: PLR0913 — config plus the injectable ports an
         outbox=OutboxWriter(uow=uow, repo=OutboxRepo(uow), ids=ids),
     )
     return TriageService(
+        ticket_system=ticket_system(config),
         uow=uow,
         clock=clock,
         ids=ids,
@@ -916,7 +935,12 @@ def _build_live_triage(  # noqa: PLR0913 — config plus the injectable ports an
         catalog=catalog,
         tenant_constants=config.redaction.tenant_constants,
         planner=CommsPlanner(
-            uow=uow, ids=ids, gate=gate, plans=_comms(config).plans, tenant_id=config.tenant.id
+            ticket_system=ticket_system(config),
+            uow=uow,
+            ids=ids,
+            gate=gate,
+            plans=_comms(config).plans,
+            tenant_id=config.tenant.id,
         ),
         grouping=GroupingService(uow=uow, ids=ids, catalog=catalog, tenant_id=config.tenant.id),
         spend=SpendBreaker(uow=uow, daily_budget_tokens=config.llm.daily_budget_tokens),
@@ -1038,6 +1062,7 @@ def build_cadence_job(  # noqa: PLR0913 — config plus the injectable ports
     """``comms.cadence`` (02 §7). Assisted mode: shadow has no outbox writer to feed."""
     uow = SqlUnitOfWork(engine)
     return CadenceJob(
+        ticket_system=ticket_system(config),
         uow=uow,
         clock=clock,
         ids=ids,
@@ -1149,24 +1174,73 @@ class NoTicketSink:
         raise self._refuse()
 
 
+def ticket_system(config: AppConfig) -> TicketSystem:
+    """ADR-0032: the ticket system the proposals' targets and scopes name."""
+    return "jira" if config.jira is not None else "servicenow"
+
+
+def has_ticket_connector(config: AppConfig) -> bool:
+    """A ticket connector is configured (ServiceNow or, ADR-0032, Jira Service Management)."""
+    return config.servicenow is not None or config.jira is not None
+
+
 def connector_manifest(config: AppConfig) -> ConnectorManifest:
-    """WP-M07: the configured connector's capabilities (ServiceNow is the only one)."""
+    """WP-M07: the configured connector's capabilities."""
+    if config.jira is not None:
+        return JIRA_MANIFEST
     return SERVICENOW_MANIFEST if config.servicenow is not None else NO_TICKET_CONNECTOR
 
 
-def ticket_semantics(config: AppConfig) -> ServiceNowSemantics:
+def ticket_semantics(config: AppConfig) -> TicketSemantics:
     """WP-M07: the connector's lifecycle and severity mapping (BL-032 custom states)."""
+    if config.jira is not None:
+        return JiraSemantics.configured(config.jira.resolved_states, config.jira.severities)
     sn = config.servicenow
     return ServiceNowSemantics.with_resolved_states(sn.resolved_states if sn else None)
 
 
-def ticket_connector(config: AppConfig) -> ServiceNowConfig:
+def ticket_connector(config: AppConfig) -> ServiceNowConfig | JiraConfig:
     """The configured ticket connector; ``ConfigError`` when the deployment has none."""
+    if config.jira is not None:
+        return config.jira
     if config.servicenow is None:
         raise ConfigError(  # noqa: TRY003
-            "no ticket connector configured (servicenow): this needs one"
+            "no ticket connector configured (servicenow or jira): this needs one"
         )
     return config.servicenow
+
+
+def _jira_http(cfg: JiraConfig, *, transport: httpx.BaseTransport | None = None,
+               max_tries: int | None = None) -> JiraHTTP:  # fmt: skip
+    """ADR-0032: the Jira site's client with the configured auth."""
+    token = cfg.auth.token.get_secret_value()
+    auth = (
+        JiraAuth.bearer(token)
+        if cfg.auth.kind == "bearer"
+        else JiraAuth.basic(cfg.auth.user.get_secret_value() if cfg.auth.user else "", token)
+    )
+    client = build_jira_client(cfg.base_url, transport=transport)
+    if max_tries is None:
+        return JiraHTTP(http=client, auth=auth)
+    return JiraHTTP(http=client, auth=auth, max_tries=max_tries, backoff_base_s=0.2)
+
+
+def _jira_connector(
+    config: AppConfig,
+    *,
+    transport: httpx.BaseTransport | None = None,
+    max_tries: int | None = None,
+) -> JiraServiceManagement:
+    cfg = config.jira
+    if cfg is None:
+        raise ConfigError("no jira section configured")  # noqa: TRY003
+    return JiraServiceManagement(
+        http=_jira_http(cfg, transport=transport, max_tries=max_tries),
+        projects=cfg.projects,
+        issue_types=cfg.issue_types,
+        service_field=cfg.service_field,
+        semantics=JiraSemantics.configured(cfg.resolved_states, cfg.severities),
+    )
 
 
 def require_connector_supports_mode(config: AppConfig, manifest: ConnectorManifest) -> None:
@@ -1194,8 +1268,10 @@ def require_connector_supports_mode(config: AppConfig, manifest: ConnectorManife
 
 def _build_servicenow_source(
     config: AppConfig, *, clock: Clock, transport: httpx.BaseTransport | None = None
-) -> ServiceNowSource:
-    """The read side of ServiceNow only (02 §6): shadow mode never builds a sink."""
+) -> TicketSource:
+    """The read side of the connector only (02 §6): shadow mode never builds a sink."""
+    if config.jira is not None:
+        return _jira_connector(config, transport=transport)
     return ServiceNowSource(http=_servicenow_http(config, clock=clock, transport=transport))
 
 
@@ -1207,7 +1283,9 @@ def _servicenow_http(
     max_tries: int | None = None,
 ) -> ServiceNowHTTP:
     """The instance's HTTP client with the configured auth (02 §1, §5)."""
-    sn = ticket_connector(config)
+    sn = config.servicenow
+    if sn is None:
+        raise ConfigError("no servicenow section configured")  # noqa: TRY003
     auth: ServiceNowAuth
     if isinstance(sn.auth, BasicAuthConfig):
         auth = BasicAuth(
@@ -1254,6 +1332,8 @@ def _integration_ids(
     re-assignment is then missed, never invented.
     """
     name = ticket_connector(config).integration_user
+    if config.jira is not None:  # ADR-0032: the assignee is the account id itself
+        return lambda: frozenset({name})
     resolved: set[str] = set()
 
     def ids() -> frozenset[str]:
@@ -1452,6 +1532,7 @@ def build_rca_job(  # noqa: PLR0913 — config plus the worker's ports and seams
         else None
     )
     return RcaJob(
+        ticket_system=ticket_system(config),
         uow=uow,
         service=service,
         catalog=catalog,
@@ -1802,7 +1883,7 @@ def _assisted_jobs(  # noqa: PLR0913 — the worker's shared ports
             ),
         ),
     ]
-    if config.servicenow is None:
+    if not has_ticket_connector(config):
         return jobs  # alerts only: no customer comms to keep a cadence for
     cadence = build_cadence_job(
         config,
@@ -1882,7 +1963,7 @@ def _housekeeping_jobs(  # noqa: PLR0913 — the worker's shared ports
 
 def _ticket_sync_jobs(  # noqa: PLR0913 — the worker's shared ports
     config: AppConfig,
-    sn: ServiceNowConfig,
+    sn: ServiceNowConfig | JiraConfig,
     *,
     engine: Engine,
     runner: ShadowRunner | TriageRunner,
@@ -1983,7 +2064,7 @@ def build_worker(  # noqa: PLR0913 — config plus the test seams
     key = master_key if master_key is not None else resolve_master_key()
     runner_uow = SqlUnitOfWork(engine)
     runner: ShadowRunner | TriageRunner
-    if config.mode == "assisted" and config.servicenow is not None:
+    if config.mode == "assisted" and has_ticket_connector(config):
         # ADR-0008: the real triage, so proposals go through the gate. Alerts
         # only, triage records as in shadow: there is no ticket to act on, and
         # only RCA's runbook steps are proposed (ADR-0027).
@@ -2013,10 +2094,10 @@ def build_worker(  # noqa: PLR0913 — config plus the test seams
     # ADR-0022: with no ticket connector, alerts arrive by webhook only.
     jobs = (
         []
-        if config.servicenow is None
+        if not has_ticket_connector(config)
         else _ticket_sync_jobs(
             config,
-            config.servicenow,
+            ticket_connector(config),
             engine=engine,
             runner=runner,
             runner_uow=runner_uow,
@@ -2307,7 +2388,7 @@ def build_doctor_context(  # noqa: PLR0913 — config plus the test seams
                 http=_servicenow_http(config, clock=clock, transport=transport, max_tries=2)
             )
             if config.servicenow is not None
-            else _NoRecords()
+            else _NoRecords()  # the record probe reads ServiceNow tables; Jira has none
         ),
         connector=connector_manifest(config),
         llm=_LazyModelProbe(lambda: _build_llm(config, _NullEvents(), ids, clock, llm_provider)),
@@ -2318,6 +2399,11 @@ def build_doctor_context(  # noqa: PLR0913 — config plus the test seams
         load_packs=lambda: _pack_set(config),
         known_tools=frozenset(KNOWN_TOOL_SCHEMAS),
         mcp_servers=_mcp_probes(config, transport),
+        ticket_ping=(
+            _jira_connector(config, transport=transport, max_tries=2).ping
+            if config.jira is not None
+            else None
+        ),
         tool_waiting=(
             (
                 lambda: {
@@ -4125,6 +4211,7 @@ def api_context_for(  # noqa: PLR0913 — every port the API needs, injectable f
     trace: Callable[[str, str, str], tuple[TraceRun, TraceAnswer | None]] | None = None,
     validate_manifest: Callable[[str], str] | None = None,
     tool_reviews: Callable[[], ToolReviews] | None = None,
+    connector_system: TicketSystem = "servicenow",
 ) -> ApiContext:
     """The API's per-request factories over one engine (10-wp WP-012/013).
 
@@ -4150,6 +4237,7 @@ def api_context_for(  # noqa: PLR0913 — every port the API needs, injectable f
         )
         writer = OutboxWriter(uow=uow, repo=OutboxRepo(uow), ids=ids)
         return ApprovalService(
+            ticket_system=connector_system,
             uow=uow,
             gate=gate,
             outbox=writer,
@@ -4341,6 +4429,7 @@ def build_api_context(
         runbook_versions=lambda: build_runbook_versions(
             config, engine=engine, clock=clock, ids=UlidIdGenerator()
         ),
+        connector_system=ticket_system(config),
         tool_reviews=(
             (lambda: tool_reviews_for(config, engine, clock, master_key=key))
             if config.tools.bindings

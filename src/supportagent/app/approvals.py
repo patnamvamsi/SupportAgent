@@ -26,7 +26,7 @@ from typing import Protocol, Self
 import sqlalchemy as sa
 
 from supportagent.app.outbox import Authorization
-from supportagent.app.propose import retraction_spec
+from supportagent.app.propose import TICKET_SYSTEM, retraction_spec
 from supportagent.domain.errors import (
     AuthorizationDenied,
     ConcurrencyConflict,
@@ -34,7 +34,7 @@ from supportagent.domain.errors import (
     NotFound,
 )
 from supportagent.domain.kinds import SYSTEM_KINDS, ActionKind
-from supportagent.domain.model.action import ActionSpec, TargetRef
+from supportagent.domain.model.action import ActionSpec, TargetRef, TicketSystem
 from supportagent.domain.model.outbox import OutboxRow
 from supportagent.domain.model.proposal import Proposal, Skipped
 from supportagent.domain.rbac import Permission, RoleGrant, can, service_role_scope
@@ -104,7 +104,7 @@ class Approved:
 class ApprovalService:
     """Human decisions on proposals; an approval enqueues its outbox row atomically."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 — the ports and the connector the targets name
         self,
         *,
         uow: _UoW,
@@ -112,12 +112,14 @@ class ApprovalService:
         outbox: _Writer,
         tenant_id: str,
         feedback: _Feedback | None = None,
+        ticket_system: TicketSystem = TICKET_SYSTEM,
     ) -> None:
         self._uow = uow
         self._gate = gate
         self._outbox = outbox
         self._tenant = tenant_id
         self._feedback = feedback
+        self._system: TicketSystem = ticket_system
 
     def _record(
         self, proposal_id: str, approver_id: str, decision: str, reason: str | None
@@ -264,7 +266,7 @@ class ApprovalService:
         kind = ActionKind(row["action_kind"])
         payload = json.loads(row["payload_json"])
         target = TargetRef(
-            service=str(row["service"] or ""), system="servicenow", ref=str(row["external_id"])
+            service=str(row["service"] or ""), system=self._system, ref=str(row["external_id"])
         )
         if kind in SYSTEM_KINDS:
             # ADR-0027: a recovery step acts on its own target service's container or

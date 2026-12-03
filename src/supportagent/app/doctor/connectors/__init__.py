@@ -12,12 +12,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from supportagent.app.doctor.base import ConnectorDoctor
+from supportagent.app.doctor.connectors.jira import JIRA_DOCTOR
 from supportagent.app.doctor.connectors.none import NO_CONNECTOR_DOCTOR
 from supportagent.app.doctor.connectors.servicenow import SERVICENOW_DOCTOR
 from supportagent.domain.errors import ConfigError
 
 CONNECTOR_DOCTORS: Mapping[str, ConnectorDoctor] = {
-    d.name: d for d in (SERVICENOW_DOCTOR, NO_CONNECTOR_DOCTOR)
+    d.name: d for d in (SERVICENOW_DOCTOR, JIRA_DOCTOR, NO_CONNECTOR_DOCTOR)
 }
 
 

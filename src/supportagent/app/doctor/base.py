@@ -103,6 +103,8 @@ class DoctorContext:
     #: WP-M06: per registered MCP server, a probe returning its registration problems
     #: (raises ``ExternalServiceError`` when the server can't be reached).
     mcp_servers: Mapping[str, Callable[[], Sequence[str]]] = field(default_factory=dict)
+    #: ADR-0032: the ticket connector's reachability problems (``None``: not wired).
+    ticket_ping: Callable[[], Sequence[str]] | None = None
     #: ADR-0029 (WP-302): per bound capability, what its binding still waits for
     #: (``None``: enabled). ``None`` here: not wired.
     tool_waiting: Callable[[], Mapping[str, str | None]] | None = None

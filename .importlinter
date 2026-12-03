@@ -119,6 +119,7 @@ modules =
     supportagent.adapters.gitsource
     supportagent.adapters.pii
     supportagent.adapters.kms
+    supportagent.adapters.jira
 
 [importlinter:contract:adapters-no-app]
 name = adapters-no-app

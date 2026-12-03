@@ -26,6 +26,15 @@ servicenow:
   overlap_s: 120                        # (prov.)
   page_size: 200
   qps_limit: 5                          # outbox executor per-tenant ceiling
+jira:                                   # ADR-0032: instead of servicenow (one connector per instance)
+  base_url: https://acme.atlassian.net
+  auth: {kind: basic, user_env: JIRA_USER, token_env: JIRA_API_TOKEN}  # or {kind: bearer, token_env: …}
+  integration_account_id: 5b10ac8d82e05b22cc7d4ef5   # the account the agent writes as
+  projects: [SUP]
+  issue_types: [Incident, "[System] Incident"]
+  service_field: customfield_10050      # the affected service; its name resolves the catalog service
+  resolved_states: [Resolved, Closed, Done, Canceled]
+  severities: {Highest: P1, High: P2, Medium: P3, Low: P4, Lowest: P4}
 identity:
   oidc_issuer: https://login.microsoftonline.com/<tid>/v2.0
   client_id_env: OIDC_CLIENT_ID
