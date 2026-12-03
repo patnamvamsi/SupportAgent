@@ -4845,6 +4845,31 @@ def probe_servicenow(  # noqa: PLR0913 — basic or OAuth credentials, plus the 
     return [(c.name, c.sys_id, c.incidents) for c in cis]
 
 
+def probe_jira(
+    base_url: str,
+    *,
+    user: str,
+    token: str,
+    projects: Sequence[str],
+    transport: httpx.BaseTransport | None = None,
+) -> str:
+    """ADR-0032 installer check: sign in, read each project; the account id the agent writes as."""
+    http = JiraHTTP(
+        http=build_jira_client(base_url, transport=transport),
+        auth=JiraAuth.basic(user, token),
+        max_tries=1,
+    )
+    connector = JiraServiceManagement(http=http, projects=projects)
+    try:
+        me = http.request("GET", "/rest/api/3/myself") or {}
+        problems = connector.ping()
+    except ExternalServiceError as exc:
+        raise ConfigError(f"Jira at {base_url}: {exc}") from exc  # noqa: TRY003
+    if problems:
+        raise ConfigError("; ".join(problems))
+    return str(me.get("accountId") or "")
+
+
 def probe_confluence(
     base_url: str,
     *,
@@ -5904,6 +5929,7 @@ class IngestTransports:
     servicenow: httpx.BaseTransport | None = None
     confluence: httpx.BaseTransport | None = None
     github: httpx.BaseTransport | None = None
+    jira: httpx.BaseTransport | None = None
 
 
 def ingest_system(  # noqa: PLR0913 — the config, the manifest, the workspace and the seams
@@ -5944,6 +5970,16 @@ def ingest_system(  # noqa: PLR0913 — the config, the manifest, the workspace 
                 history_months=scope.history_months,
                 max_incidents=max_incidents,
                 now=now,
+            )
+
+    jira_scope = manifest.sources.jira
+    if config is not None and config.jira is not None and jira_scope is not None:
+        connector = _jira_connector(config, transport=transports.jira, max_tries=3)
+        months = jira_scope.history_months
+
+        def history(*, max_incidents: int, now: datetime) -> TicketHistory:
+            return connector.export_history(
+                history_months=months, max_incidents=max_incidents, now=now
             )
 
     def confluence(space: ConfluenceSpace, *, max_pages: int) -> tuple[list[IngestedPage], bool]:
@@ -5993,7 +6029,7 @@ def ingest_system(  # noqa: PLR0913 — the config, the manifest, the workspace 
         redact=redact,
         now=SystemClock().now,
         history=history,
-        history_label="servicenow" if scope is not None else None,
+        history_label="servicenow" if scope is not None else ("jira" if jira_scope else None),
         confluence=confluence,
         git=git,
     )

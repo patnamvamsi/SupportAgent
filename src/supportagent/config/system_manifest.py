@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 
 from supportagent.domain.model.base import DomainModel
 from supportagent.domain.model.readiness import ReadinessGates
@@ -37,6 +37,18 @@ class ServiceNowScope(DomainModel):
     include: list[str] = Field(
         default_factory=lambda: ["incident", "problem", "change_request", "cmdb_ci"]
     )
+
+    @property
+    def history_months(self) -> int:
+        return int(self.history.removesuffix("mo"))
+
+
+class JiraScope(DomainModel):
+    """ADR-0032: which Jira Service Management issues belong to the system (history import)."""
+
+    projects: list[str] = Field(min_length=1)
+    #: How far back incidents are read: ``<n>mo`` (months).
+    history: str = Field(default="12mo", pattern=r"^\d{1,2}mo$")
 
     @property
     def history_months(self) -> int:
@@ -76,8 +88,16 @@ class GitSource(DomainModel):
 
 class Sources(DomainModel):
     servicenow: ServiceNowScope | None = None
+    #: ADR-0032: Jira Service Management's history instead of ServiceNow's.
+    jira: JiraScope | None = None
     confluence: list[ConfluenceSpace] = Field(default_factory=list)
     git: list[GitSource] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _one_ticket_source(self) -> Sources:
+        if self.servicenow is not None and self.jira is not None:
+            raise ValueError("one ticket history per system: servicenow or jira, not both")  # noqa: TRY003
+        return self
 
 
 class Budget(DomainModel):

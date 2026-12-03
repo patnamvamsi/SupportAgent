@@ -34,9 +34,8 @@ class JiraSemantics:
     ) -> JiraSemantics:
         return cls(
             frozenset(resolved) if resolved else DEFAULT_RESOLVED_STATES,
-            {k.lower(): Severity(v) for k, v in severities.items()}
-            if severities
-            else dict(DEFAULT_SEVERITY),
+            dict(DEFAULT_SEVERITY)
+            | {k.lower(): Severity(v) for k, v in (severities or {}).items()},
         )
 
     @property

@@ -9,7 +9,8 @@ deployment names one ticket connector.
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -119,3 +120,92 @@ def test_doctor_checks_the_jira_site() -> None:
     )
     failed = reachable.run(ctx)
     assert failed.status == "fail" and "OPS" in failed.detail
+
+
+def test_the_installer_probe_reads_the_account_and_projects() -> None:
+    from supportagent.bootstrap import probe_jira  # noqa: PLC0415
+    from supportagent.domain.errors import ConfigError  # noqa: PLC0415
+
+    fake = FakeJiraHTTP(project="SUP")
+    account = probe_jira(
+        "https://acme.atlassian.net",
+        user="bot@acme.test",
+        token="t",  # noqa: S106 — a fake
+        projects=["SUP"],
+        transport=fake.transport(),
+    )
+    assert account == "sa-bot"
+    with pytest.raises(ConfigError, match="project OPS isn't readable"):
+        probe_jira(
+            "https://acme.atlassian.net",
+            user="bot@acme.test",
+            token="t",  # noqa: S106 — a fake
+            projects=["OPS"],
+            transport=fake.transport(),
+        )
+
+
+def _history_site() -> FakeJiraHTTP:
+    """Three incidents: two inside the window, one resolved with a comment, one too old."""
+    from supportagent.ports.tickets import RecordType  # noqa: PLC0415
+
+    fake = FakeJiraHTTP(project="SUP")
+    now = datetime(2026, 12, 3, tzinfo=UTC)
+    for issue_id, days_ago, priority in (("1", 400, "High"), ("2", 30, "Highest"), ("3", 5, "Low")):
+        fake.seed_record(
+            RecordType.INCIDENT,
+            issue_id,
+            number=f"SUP-{issue_id}",
+            short_description=f"incident {issue_id} reach ada@acme.test",
+            description="the writer stopped",
+            priority=priority,
+            cmdb_ci="svc-7",
+            cmdb_ci_name="payments-api",
+            updated_at=now - timedelta(days=days_ago),
+        )
+    fields = fake.issues["2"]["fields"]
+    fields["resolutiondate"] = "2026-11-03T10:00:00.000+0000"
+    fields["resolution"] = {"name": "Done"}
+    fields["comment"] = {"comments": [{"body": "Restarted the writer."}]}
+    return fake
+
+
+def test_jira_history_is_exported_as_onboarding_stores_any_ticket_history() -> None:
+    fake = _history_site()
+    connector = _jira_connector(_jira_config(), transport=fake.transport())
+    now = datetime(2026, 12, 3, tzinfo=UTC)
+    history = connector.export_history(history_months=12, max_incidents=10, now=now)
+    assert [r["number"] for r in history.incidents] == ["SUP-2", "SUP-3"], "the window"
+    resolved = history.incidents[0]
+    assert resolved["priority"] == "1" and resolved["cmdb_ci"] == "payments-api"
+    assert resolved["resolved_at"] == "2026-11-03 10:00:00"
+    assert resolved["close_notes"] == "Resolution: Done. Restarted the writer."
+    assert not history.truncated
+    capped = connector.export_history(history_months=12, max_incidents=1, now=now)
+    assert len(capped.incidents) == 1 and capped.truncated
+
+
+def test_onboarding_ingests_the_jira_history(tmp_path: Path) -> None:
+    import yaml  # noqa: PLC0415
+
+    from supportagent.bootstrap import IngestTransports, _past_incidents, ingest_system  # noqa: PLC0415
+
+    manifest = tmp_path / "system.yaml"
+    manifest.write_text(
+        "system: {id: pay, name: Payments}\nsources:\n  jira: {projects: [SUP], history: 99mo}\n"
+    )
+    out = tmp_path / "workspace"
+    reports = ingest_system(
+        _jira_config(),
+        manifest,
+        out,
+        transports=IngestTransports(jira=_history_site().transport()),
+        env={},
+    )
+    assert [(r.source, r.status) for r in reports] == [("jira", "read")]
+    stored = (out / "sources/servicenow/incidents.yaml").read_text()
+    assert "ada@acme.test" not in stored, "redacted like any ticket text"
+    assert [i["number"] for i in yaml.safe_load(stored)] == ["SUP-1", "SUP-2", "SUP-3"]
+    past = {p.number: p for p in _past_incidents(out)}
+    assert past["SUP-2"].severity == "P1" and past["SUP-2"].ci == "payments-api"
+    assert past["SUP-2"].resolution.startswith("Resolution: Done.")

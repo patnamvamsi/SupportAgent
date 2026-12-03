@@ -22,7 +22,7 @@ import httpx
 
 from supportagent.ports.tickets import RecordType
 
-_JQL_SINCE = re.compile(r'updated >= "(\d{4})/(\d{2})/(\d{2}) (\d{2}):(\d{2})"')
+_JQL_SINCE = re.compile(r'(updated|created) >= "(\d{4})/(\d{2})/(\d{2}) (\d{2}):(\d{2})"')
 _JQL_IN = re.compile(r"(project|issuetype) in \(([^)]*)\)")
 #: The statuses every fake issue can move to (each target has a transition).
 WORKFLOW = ("0", "1", "2", "Open", "In Progress", "Resolved", "Closed", "Done", "Canceled")
@@ -180,15 +180,17 @@ class FakeJiraHTTP:
         jql = str(body["jql"])
         since = _JQL_SINCE.search(jql)
         floor = None
+        by = "updated"
         if since:
-            year, month, day, hour, minute = (int(g) for g in since.groups())
+            by = since.group(1)
+            year, month, day, hour, minute = (int(g) for g in since.groups()[1:])
             floor = datetime(year, month, day, hour, minute, tzinfo=ZoneInfo(self.time_zone))
         filters = {kind: re.findall(r'"([^"]+)"', values) for kind, values in _JQL_IN.findall(jql)}
         found = []
         for issue_id in self.issues:
             issue = self._issue(issue_id)
             fields = issue["fields"]
-            updated = datetime.strptime(fields["updated"], "%Y-%m-%dT%H:%M:%S.%f%z")
+            updated = datetime.strptime(fields[by], "%Y-%m-%dT%H:%M:%S.%f%z")
             if floor is not None and updated < floor:
                 continue
             if "project" in filters and fields["project"]["key"] not in filters["project"]:

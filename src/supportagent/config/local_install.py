@@ -92,6 +92,18 @@ class ServiceNowAnswers:
 
 
 @dataclass(frozen=True, slots=True)
+class JiraAnswers:
+    """ADR-0032: Jira Service Management as the ticket system (ServiceNow's answer is ``none``)."""
+
+    base_url: str
+    user: str
+    token: str
+    account_id: str
+    projects: tuple[str, ...]
+    service_field: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ServiceAnswer:
     name: str
     #: CI names (``cmdb_ci.name``) and sys_ids (``cmdb_ci``) that map to it.
@@ -183,6 +195,9 @@ class Answers:
     #: Values from an earlier run (``local/.env``): generated secrets are kept.
     previous: Mapping[str, str] = field(default_factory=dict)
 
+    #: ADR-0032: Jira Service Management instead of ServiceNow.
+    jira: JiraAnswers | None = None
+
     @property
     def tenant_id(self) -> str:
         return tenant_id(self.team_name)
@@ -247,6 +262,9 @@ def render_env(answers: Answers, generated: Mapping[str, str]) -> str:
     elif sn.kind != "none":
         values["SN_USER"] = sn.user or INTEGRATION_USER
         values["SN_PASSWORD"] = sn.password or "demo"
+    if answers.jira is not None:
+        values["JIRA_USER"] = answers.jira.user
+        values["JIRA_API_TOKEN"] = answers.jira.token
     if answers.confluence is not None:
         values["CONFLUENCE_USER"] = answers.confluence.user
         values["CONFLUENCE_API_TOKEN"] = answers.confluence.token
@@ -315,7 +333,19 @@ def render_config(answers: Answers) -> str:
         "database:",
         "  url_env: SUPPORTAGENT_DB_URL",
     ]
-    if sn.kind == "none":
+    if answers.jira is not None:
+        jira = answers.jira
+        out += [
+            "jira:                                # ADR-0032: Jira Service Management",
+            f"  base_url: {q(jira.base_url)}",
+            "  auth: {kind: basic, user_env: JIRA_USER, token_env: JIRA_API_TOKEN}",
+            f"  integration_account_id: {q(jira.account_id)}",
+            f"  projects: [{', '.join(q(p) for p in jira.projects)}]",
+            '  issue_types: [Incident, "[System] Incident"]',
+        ]
+        if jira.service_field:
+            out.append(f"  service_field: {q(jira.service_field)}")
+    elif sn.kind == "none":
         out.append("# No ticket system: alerts are the intake (ADR-0022). Shadow mode only.")
     else:
         out += [
@@ -427,7 +457,8 @@ def render_config(answers: Answers) -> str:
 def alerts_webhook(answers: Answers) -> bool:
     """Alerts arrive by webhook: an Alertmanager says so, or there's no ticket system."""
     signals = answers.signals
-    return answers.servicenow.kind == "none" or bool(signals and signals.alertmanager)
+    no_tickets = answers.servicenow.kind == "none" and answers.jira is None
+    return no_tickets or bool(signals and signals.alertmanager)
 
 
 def _signals_block(answers: Answers) -> list[str]:
@@ -494,6 +525,12 @@ def render_system(answers: Answers) -> str | None:
             out.append(f"    business_service: {q(onboard.business_service)}")
         out += [
             f"    assignment_groups: [{', '.join(q(g) for g in onboard.assignment_groups)}]",
+            "    history: 12mo",
+        ]
+    elif answers.jira is not None:  # ADR-0032: the Jira projects' incident history
+        out += [
+            "  jira:",
+            f"    projects: [{', '.join(q(p) for p in answers.jira.projects)}]",
             "    history: 12mo",
         ]
     if answers.confluence is not None:

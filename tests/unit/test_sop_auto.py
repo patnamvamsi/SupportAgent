@@ -50,7 +50,8 @@ def test_conditions_need_a_check_and_a_bounded_cap() -> None:
     [
         ("[1]", "not an object"),
         ("{", "not JSON"),
-        ('{"checks":["a"],"max_per_day":1,"window":"9-5"}', "unknown condition"),
+        ('{"checks":["a"],"max_per_day":1,"quiet_hours":"9-5"}', "unknown condition"),
+        ('{"checks":["a"],"max_per_day":1,"window":"9-5"}', "expected like"),
         ('{"checks":["a"],"max_per_day":1,"min_score":0.8}', "calibrated thresholds"),
         ('{"checks":"a","max_per_day":1}', "malformed"),
         ('{"checks":["a"],"max_per_day":"1"}', "malformed"),
@@ -88,6 +89,44 @@ def test_every_condition_is_checked_and_each_failure_named() -> None:
         "service 'payroll-api' not in ['billing']",
         "rate cap reached: 1 of 1 today",
     ]
+
+
+def test_a_window_bounds_when_auto_mode_acts() -> None:
+    """BL-054: days and hours in a zone; overnight spans belong to the day they start."""
+    from datetime import UTC, datetime  # noqa: PLC0415
+
+    from supportagent.domain.auto import AutoWindow  # noqa: PLC0415
+
+    office = AutoWindow.parse("Mon-Fri 09:00-17:00 Europe/London")
+    assert office.text() == "mon,tue,wed,thu,fri 09:00-17:00 Europe/London"
+    tuesday_10_london = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)  # GMT in December
+    assert office.contains(tuesday_10_london)
+    assert not office.contains(datetime(2026, 12, 1, 17, 0, tzinfo=UTC)), "the end is open"
+    assert not office.contains(datetime(2026, 12, 5, 10, 0, tzinfo=UTC)), "Saturday"
+    night = AutoWindow.parse("fri 22:00-06:00 UTC")
+    assert night.contains(datetime(2026, 12, 4, 23, 0, tzinfo=UTC)), "Friday night"
+    assert night.contains(datetime(2026, 12, 5, 5, 59, tzinfo=UTC)), "into Saturday morning"
+    assert not night.contains(datetime(2026, 12, 6, 5, 0, tzinfo=UTC)), "not Sunday morning"
+    weekend = AutoWindow.parse("sat,sun 00:00-23:59 Asia/Kolkata")
+    assert weekend.days == frozenset({"sat", "sun"})
+
+    kind = ActionKind.WORK_NOTE
+    windowed = AutoConditions(checks=("recent_change_push",), max_per_day=3, window=office)
+    assert auto_refusals(kind, windowed, _EVIDENCE, used_today=0, now=tuesday_10_london) == []
+    saturday = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+    assert auto_refusals(kind, windowed, _EVIDENCE, used_today=0, now=saturday) == [
+        "outside its window (mon,tue,wed,thu,fri 09:00-17:00 Europe/London)"
+    ]
+    assert auto_refusals(kind, windowed, _EVIDENCE, used_today=0) != [], "no clock: fail closed"
+    assert AutoConditions.from_json(windowed.to_json()) == windowed, "stored and read back"
+    for bad in (
+        "mon-fri 9-17 UTC",
+        "xyz 09:00-17:00 UTC",
+        "mon 09:00-17:00 Mars/Base",
+        "mon 09:00-09:00 UTC",
+    ):
+        with pytest.raises(DomainValidationError):
+            AutoWindow.parse(bad)
 
 
 def _sent(kind: ActionKind, **extra: object) -> ActionSpec:

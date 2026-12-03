@@ -85,6 +85,8 @@ budget:
   llm_tokens: 2000000                   # caps the model's work per run
 ```
 
+A ticket system's history is a source too: `servicenow: {assignment_groups: [...], history: 12mo}`, or, for Jira Service Management, `jira: {projects: [SUP], history: 12mo}` (ADR-0032). One per system.
+
 A changed manifest takes effect on the next run.
 
 ## When it can't read something

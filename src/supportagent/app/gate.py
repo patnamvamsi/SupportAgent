@@ -17,7 +17,7 @@ invalid ones impossible to persist.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import TracebackType
 from typing import Protocol, Self
 
@@ -650,7 +650,13 @@ class GateService:
                 used = self._used_today(tenant_id, scope, now_ts)
                 record["conditions"] = json.loads(conditions.to_json())
                 record["used_today"] = used
-                refused = auto_refusals(kind, conditions, evidence, used_today=used)
+                refused = auto_refusals(
+                    kind,
+                    conditions,
+                    evidence,
+                    used_today=used,
+                    now=datetime.fromtimestamp(now_ts, UTC),
+                )
         record["refused"] = refused
         return (None if refused else grant_id), record
 
