@@ -184,7 +184,8 @@ from supportagent.adapters.tools.kubernetes import PodStatusTool
 from supportagent.adapters.tools.logs import LogsTool
 from supportagent.adapters.tools.loki import SCHEMA as LOKI_SCHEMA
 from supportagent.adapters.tools.loki import LokiSearchTool, render_logql, streams_result
-from supportagent.adapters.tools.mcp import McpBoundTool, McpHttpClient, verify_server
+from supportagent.adapters.tools.mcp import McpBoundTool, McpClient, McpHttpClient, verify_server
+from supportagent.adapters.tools.mcp_stdio import McpStdioClient
 from supportagent.adapters.tools.oncall import OnCallTool
 from supportagent.adapters.tools.oracle import ORACLE_TOOLS, OracledbReader
 from supportagent.adapters.tools.postgres import POSTGRES_TOOLS, PsycopgReader
@@ -284,6 +285,7 @@ from supportagent.config.schema import (
 )
 from supportagent.config.schema import BasicAuth as BasicAuthConfig
 from supportagent.config.schema import Jira as JiraConfig
+from supportagent.config.schema import McpServer as McpServerConfig
 from supportagent.config.schema import ServiceNow as ServiceNowConfig
 from supportagent.config.system_manifest import Budget as ManifestBudget
 from supportagent.config.system_manifest import ConfluenceSpace, GitSource, SystemManifest
@@ -3506,10 +3508,22 @@ def build_tool_registry(  # noqa: PLR0913 — the config, its event seams and wh
     )
 
 
-def _mcp_clients(cfg: Tools, transport: httpx.BaseTransport | None) -> dict[str, McpHttpClient]:
-    """WP-M06: one client per registered MCP server (no request until first use)."""
-    clients: dict[str, McpHttpClient] = {}
+def _mcp_clients(cfg: Tools, transport: httpx.BaseTransport | None) -> dict[str, McpClient]:
+    """WP-M06: one client per registered MCP server (no request until first use).
+
+    BL-049: a server with a ``command`` runs as a restricted stdio subprocess.
+    """
+    clients: dict[str, McpClient] = {}
     for name, server in cfg.mcp_servers.items():
+        if server.command:
+            clients[name] = McpStdioClient(
+                server=name,
+                command=server.command,
+                declared=frozenset(server.tools),
+                env={k: v.get_secret_value() for k, v in server.env.items()},
+                memory_mb=server.memory_mb,
+            )
+            continue
         headers = (
             {"Authorization": f"Bearer {server.token.get_secret_value()}"} if server.token else {}
         )
@@ -3520,9 +3534,14 @@ def _mcp_clients(cfg: Tools, transport: httpx.BaseTransport | None) -> dict[str,
             follow_redirects=False,
         )
         clients[name] = McpHttpClient(
-            server=name, url=server.url, client=http, declared=frozenset(server.tools)
+            server=name, url=server.url or "", client=http, declared=frozenset(server.tools)
         )
     return clients
+
+
+def _mcp_address(server: McpServerConfig) -> str:
+    """What a binding's review identity names its server by: the URL, or the command line."""
+    return server.url or "stdio:" + " ".join(server.command)
 
 
 def binding_identities(config: AppConfig) -> dict[str, dict[str, JsonValue]]:
@@ -3531,7 +3550,7 @@ def binding_identities(config: AppConfig) -> dict[str, dict[str, JsonValue]]:
     return {
         capability: binding_identity(
             capability=capability,
-            server_url=cfg.mcp_servers[b.mcp].url,
+            server_url=_mcp_address(cfg.mcp_servers[b.mcp]),
             tool=b.tool,
             trust_class=cfg.mcp_servers[b.mcp].trust_class.value,
             tier=cfg.mcp_servers[b.mcp].tier.value,
@@ -3645,7 +3664,7 @@ def _live_bindings(config: AppConfig, enabled: Collection[str] | None) -> frozen
 
 
 def _mcp_bound_tools(
-    cfg: Tools, clients: Mapping[str, McpHttpClient], *, only: Collection[str] | None = None
+    cfg: Tools, clients: Mapping[str, McpClient], *, only: Collection[str] | None = None
 ) -> list[Tool]:
     tools: list[Tool] = []
     for capability, binding in sorted(cfg.bindings.items()):

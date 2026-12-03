@@ -68,21 +68,24 @@ class McpReply:
     structured: Mapping[str, object] | None
 
 
-class McpHttpClient:
-    """One registered MCP server over streamable HTTP. Thread-safe; one session, lazily."""
+class McpClient:
+    """One registered MCP server: the calls a binding makes, over any transport.
 
-    def __init__(
-        self, *, server: str, url: str, client: httpx.Client, declared: frozenset[str]
-    ) -> None:
+    A transport (streamable HTTP, or a stdio subprocess, BL-049) supplies
+    ``_call(method, params, timeout_s) -> result``; listing, calling, the
+    declared-tools rule and the cached registration check are the same.
+    """
+
+    def __init__(self, *, server: str, declared: frozenset[str]) -> None:
         self.server = server
-        self._url = url  # posted to as is: an httpx base_url would gain a trailing slash
         self.declared = declared
-        self._client = client
-        self._session: str | None = None
         self._ready = False
         self._next_id = 0
         self._lock = threading.Lock()
         self._verified: dict[TrustClass, tuple[str, ...]] = {}
+
+    def _call(self, method: str, params: Mapping[str, object], timeout_s: float) -> dict[str, Any]:
+        raise NotImplementedError
 
     def registration_problems(
         self, trust_class: TrustClass, *, timeout_s: float
@@ -136,6 +139,18 @@ class McpHttpClient:
             raise ToolError(f"mcp {self.server}.{name}: {text[:200]}")  # noqa: TRY003
         structured = result.get("structuredContent")
         return McpReply(text, structured if isinstance(structured, dict) else None)
+
+
+class McpHttpClient(McpClient):
+    """One registered MCP server over streamable HTTP. Thread-safe; one session, lazily."""
+
+    def __init__(
+        self, *, server: str, url: str, client: httpx.Client, declared: frozenset[str]
+    ) -> None:
+        super().__init__(server=server, declared=declared)
+        self._url = url  # posted to as is: an httpx base_url would gain a trailing slash
+        self._client = client
+        self._session: str | None = None
 
     # -- JSON-RPC over streamable HTTP ---------------------------------------------
 
@@ -339,7 +354,7 @@ class McpBoundTool:
         self,
         capability: Capability,
         *,
-        client: McpHttpClient,
+        client: McpClient,
         tool: str,
         profile: str,
         fixed_args: Mapping[str, object],
@@ -375,9 +390,7 @@ class McpBoundTool:
         return self._profile.to_result(reply, arguments)
 
 
-def verify_server(
-    client: McpHttpClient, trust_class: TrustClass, *, timeout_s: float
-) -> Sequence[str]:
+def verify_server(client: McpClient, trust_class: TrustClass, *, timeout_s: float) -> Sequence[str]:
     """Registration problems: declared tools the server lacks, or a read class it contradicts."""
     listed = {t.name: t for t in client.list_tools(timeout_s=timeout_s)}
     problems: list[str] = []
@@ -394,6 +407,7 @@ __all__ = [
     "PROFILES",
     "PROTOCOL_VERSION",
     "McpBoundTool",
+    "McpClient",
     "McpHttpClient",
     "McpReply",
     "McpToolInfo",
