@@ -272,6 +272,12 @@ def _resolve_secrets(raw: dict[str, Any], env: Mapping[str, str]) -> dict[str, A
     for server in _mcp_servers(resolved).values():
         if isinstance(server, dict) and "token_env" in server:
             server["token"] = _resolve_variable(server.pop("token_env"), "token_env", env)
+        # BL-049: a stdio server sees only the variables it names.
+        if isinstance(server, dict) and isinstance(server.get("pass_env"), list):
+            server["env"] = {
+                str(name): _resolve_variable(str(name), "pass_env", env)
+                for name in server["pass_env"]
+            }
     _resolve_knowledge_secrets(resolved, env)
     return resolved
 

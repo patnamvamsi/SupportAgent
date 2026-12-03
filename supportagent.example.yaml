@@ -116,6 +116,10 @@ paging:                              # v0.1 (WP-112): attach-only; SupportAgent 
 #       url: "http://mcp-grafana:8000/mcp"
 #       token_env: MCP_GRAFANA_SERVER_TOKEN
 #       tools: [query_prometheus]      # the only tools ever called on it
+#     local-tools:                  # BL-049: a stdio-only server, run as a restricted subprocess
+#       command: [mcp-server-x, --read-only]   # argv, never a shell
+#       pass_env: [X_TOKEN]          # the only instance variables it sees
+#       tools: [search]
 #   bindings:                        # a capability served by an MCP tool instead
 #     metrics.query: {mcp: grafana, tool: query_prometheus, profile: grafana.query_prometheus, args: {datasourceUid: prometheus}}
 # knowledge:                         # WP-M08: team docs as RCA guidance, never evidence

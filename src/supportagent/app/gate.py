@@ -117,6 +117,7 @@ class GateService:
         catalog: CatalogView,
         ttl: timedelta,
         outbox: _Enqueuer | None = None,
+        approval_only: bool = False,
     ) -> None:
         self._uow = uow
         self._clock = clock
@@ -125,6 +126,9 @@ class GateService:
         self._catalog = catalog
         self._ttl = ttl
         self._outbox = outbox
+        #: BL-053: the connector can't see a human take a case over, so no grant covers
+        #: anything: every write waits for a person's approval.
+        self._approval_only = approval_only
 
     # --- submit -------------------------------------------------------------
 
@@ -175,7 +179,8 @@ class GateService:
 
         # A comms plan is "approval only" (ARCH §6.3, §12.2): never grant-approved.
         grant_eligible = (
-            kind not in NEVER_EXECUTABLE_KINDS
+            not self._approval_only
+            and kind not in NEVER_EXECUTABLE_KINDS
             and kind not in CUSTOMER_FACING_KINDS
             and kind is not ActionKind.COMMS_PLAN
             # ADR-0027: a step on a system waits for a person in v0.2.

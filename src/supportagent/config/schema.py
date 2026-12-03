@@ -502,8 +502,16 @@ class McpServer(DomainModel):
     ``read`` / T0 registrations load.
     """
 
-    url: str = Field(pattern=r"^https?://")
+    url: str | None = Field(default=None, pattern=r"^https?://")
     token: SecretStr | None = None
+    #: BL-049: a stdio server instead of ``url``: its argv (never a shell).
+    command: list[str] = Field(default_factory=list)
+    #: BL-049: the instance's variables the subprocess may see, by name; the loader
+    #: resolves them into ``env``. Nothing else of the instance's reaches it.
+    pass_env: list[str] = Field(default_factory=list)
+    env: dict[str, SecretStr] = Field(default_factory=dict)
+    #: BL-049: the subprocess's address-space limit.
+    memory_mb: int = Field(default=512, ge=64, le=8192)
     #: The only tools the client will call on this server.
     tools: list[str] = Field(min_length=1)
     trust_class: TrustClass = TrustClass.READ
@@ -519,6 +527,14 @@ class McpServer(DomainModel):
     @classmethod
     def _coerce_tier(cls, value: object) -> object:
         return Tier(value) if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def _one_transport(self) -> McpServer:
+        if (self.url is None) == (not self.command):
+            raise ValueError("an MCP server has a url or a command, exactly one")  # noqa: TRY003
+        if self.pass_env and not self.command:
+            raise ValueError("pass_env applies to a stdio server (command)")  # noqa: TRY003
+        return self
 
     @model_validator(mode="after")
     def _read_only(self) -> McpServer:

@@ -37,3 +37,14 @@ ARCH §7 said the MCP extension would use the "official MCP Python SDK client". 
   - MCP protocol revisions;
   - whether a partner's server is stdio-only (BL-049);
   - when MCP tools ever need more than read access, revisit with the action gate rather than widening this client.
+
+## Note (2026-12-03): stdio servers (BL-049)
+
+A registration may name a `command` (an argv list, never a shell) instead of a `url`. The client runs it as one subprocess per server and speaks newline-delimited JSON-RPC over its stdin and stdout, under the same contract: declared tools only, read-only registrations, the review gate (ADR-0029), size-capped replies through a profile.
+
+The subprocess is restricted:
+- its environment is `PATH`, `LANG` and a private `HOME`, plus only the instance variables the registration names in `pass_env`, which the config loader resolves;
+- it runs in a private temporary directory and its own session, with other file descriptors closed and stderr discarded;
+- it has resource limits (address space `memory_mb`, open files, no core dumps), each applied where the platform has it.
+
+A request waits `timeout_s`. A process that died is started again once; every process is stopped when the instance exits. A binding's review identity names the command line, so changing it needs a new review.

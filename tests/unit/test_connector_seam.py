@@ -213,20 +213,36 @@ def test_missing_history_capability_disables_auto_takeover(uow: Any, clock: Any)
     assert handler.changes == []
     assert len(handler.alerts) == 1
 
-    # Startup refuses any mode that acts; shadow still runs.
+    # BL-053: it may run assisted approval-only: every write waits for a person.
+    assert limits.approval_only
     shadow = _shadow_config()
     require_connector_supports_mode(shadow, ConnectorManifest("partial", _NO_HISTORY))
     assisted = shadow.model_copy(update={"mode": "assisted"})
-    with pytest.raises(ConfigError, match="history"):
-        require_connector_supports_mode(assisted, ConnectorManifest("partial", _NO_HISTORY))
+    require_connector_supports_mode(assisted, ConnectorManifest("partial", _NO_HISTORY))
     require_connector_supports_mode(assisted, SERVICENOW_MANIFEST)
+    # ... but never with comms plans, whose one approval covers later sends.
+    from supportagent.domain.routing import Route  # noqa: PLC0415
+
+    comms_route = (
+        assisted.default.model_copy(update={"comms": "status_update"})
+        if (assisted.default is not None)
+        else Route(id="r", actions=[], comms="status_update")
+    )
+    with_comms = assisted.model_copy(update={"default": comms_route})
+    with pytest.raises(ConfigError, match="BL-053"):
+        require_connector_supports_mode(with_comms, ConnectorManifest("partial", _NO_HISTORY))
 
     # And doctor says so.
     ctx = _ctx(clock=clock, config=assisted)
     partial = dataclasses.replace(ctx, connector=ConnectorManifest("partial", _NO_HISTORY))
-    assert ConnectorCheck().run(partial).status == "fail"
+    found = ConnectorCheck().run(partial)
+    assert found.status == "warn" and "approval-only" in found.detail
     assert ConnectorCheck().run(dataclasses.replace(partial, config=shadow)).status == "warn"
     assert ConnectorCheck().run(ctx).status == "pass"
+    unwritable = ConnectorManifest("partial", _NO_HISTORY - {Capability.MARKER_READ})
+    with pytest.raises(ConfigError, match="marker_read"):
+        require_connector_supports_mode(assisted, unwritable)
+    assert ConnectorCheck().run(dataclasses.replace(ctx, connector=unwritable)).status == "fail"
 
 
 def test_missing_marker_read_disables_writes() -> None:

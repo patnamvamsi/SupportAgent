@@ -32,7 +32,7 @@ ADR-0011 §3 made the incident system a plug-in: the ticket ports become a conne
   - Without `history` the sync service delivers no changes for known records, so there is no takeover detection.
   - Without `marker_read` nothing is written, because sends can't be reconciled (INV-04).
   - Either one limits the deployment to **shadow** mode: the worker refuses to start otherwise, and the `connector` doctor check fails.
-  - A per-action-approval-only mode for such connectors is BL-053.
+  - A per-action-approval-only mode for such connectors is BL-053. *Delivered (2026-12-03):* a connector that writes (`marker_read`) but has no `history` runs assisted **approval-only**: the gate applies no grant, setup and SOP auto grants included, so every write waits for a person; comms plans are refused, since one plan approval covers later sends; `doctor` warns that it is approval-only. Without `marker_read`, nothing is written, as before.
   - Comms plans need `customer_notes`.
 - **Errors.** Core code catches `domain.errors.ConnectorError`, which carries a `status`. `ServiceNowError` subclasses it in `adapters/servicenow/errors.py`.
 - **Doctor.** Connector-specific checks live in `app/doctor/connectors/<name>.py` and register a `ConnectorDoctor`, which holds the checks plus automation-actor discovery. The default registry runs them after `db`, followed by the generic `connector` check. The probe port is `RecordProbe`.

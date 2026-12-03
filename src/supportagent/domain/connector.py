@@ -54,9 +54,9 @@ class ConnectorLimits:
     """What the agent may do on this connector, and why it may not.
 
     - **takeover_detection** needs ``history``. Without it the agent can't see
-      a human take a case over, so it never acts on its own: only modes where
-      a person approves every action are allowed
-      (``test_missing_history_capability_disables_auto_takeover``).
+      a human take a case over, so it never acts on its own: it runs
+      approval-only (BL-053), every write approved by a person, with no grant
+      and no comms plan (``test_missing_history_capability_disables_auto_takeover``).
     - **writes** need ``marker_read``: without reconciliation a retried send
       could post twice (INV-04), so nothing is written at all.
     - **internal_notes**, **customer_notes**, **field_updates**: each action
@@ -74,6 +74,11 @@ class ConnectorLimits:
     def autonomous(self) -> bool:
         """May the agent act without a per-action human approval?"""
         return self.takeover_detection and self.writes
+
+    @property
+    def approval_only(self) -> bool:
+        """BL-053: it can write, but can't see a takeover: every write needs a person."""
+        return self.writes and not self.takeover_detection
 
 
 def limits_for(manifest: ConnectorManifest) -> ConnectorLimits:
