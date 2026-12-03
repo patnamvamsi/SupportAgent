@@ -1021,3 +1021,4 @@ These ADRs added subsystems after the v0.0 freeze. Where a row says "ADR", the A
 | [0028](../adr/0028-signed-audit-reports.md) | Signed audit reports: any trace gives its case's decisions, approvals, sends, steps, credentials and versions, redacted and Ed25519-signed with a key derived from the master key | §8.3, §12 |
 | [0029](../adr/0029-tool-onboarding.md) | Tool onboarding: an MCP binding is off until its eval cases pass, an admin reviews and approves it; a changed binding starts over | §7, §20 |
 | [0030](../adr/0030-kms-wrapped-master-key.md) | The master key may be wrapped by a cloud KMS (AWS KMS first; Google Cloud and Azure by name later) and unwrapped once at start | §8, §20 |
+| [0031](../adr/0031-v1-headline-trust.md) | v1.0's exit is "safe to let an agent act" (invariants, canaries, isolation, a signed audit report verified offline); the assisted value delta becomes a 1.x milestone | §8.4 (unchanged rules), ROADMAP v1.0 |
