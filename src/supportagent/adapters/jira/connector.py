@@ -11,7 +11,7 @@ through a transition that leads to it.
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -21,6 +21,7 @@ from supportagent.adapters.jira.semantics import JIRA_MANIFEST, JiraSemantics
 from supportagent.domain.connector import ConnectorManifest
 from supportagent.domain.model.external import ExternalRef
 from supportagent.domain.model.ticket import ChangeRecord, TicketRecord
+from supportagent.domain.onboarding import TicketHistory
 from supportagent.ports.tickets import NoteVisibility, PollBatch, RecordType
 
 SYSTEM = "jira"
@@ -37,6 +38,7 @@ _ALIASES = {
     "priority": "priority",
 }
 _SETTABLE = frozenset({"status", "assignee", "priority", "summary", "labels"})
+_NOTES = 2000  # the close notes kept per incident
 
 
 def parse_ts(raw: str) -> datetime:
@@ -47,6 +49,11 @@ def parse_ts(raw: str) -> datetime:
         except ValueError:
             continue
     return datetime.fromisoformat(raw).astimezone(UTC)
+
+
+def _flat(raw: object) -> str:
+    """A Jira timestamp as onboarding stores it: UTC ``%Y-%m-%d %H:%M:%S``; empty if none."""
+    return parse_ts(str(raw)).strftime("%Y-%m-%d %H:%M:%S") if raw else ""
 
 
 def adf_text(doc: object) -> str | None:
@@ -253,6 +260,61 @@ class JiraServiceManagement:
                 return ExternalRef(system=SYSTEM, ref=f"{external_id}/comment/{comment['id']}")
         return None
 
+    def export_history(
+        self, *, history_months: int, max_incidents: int, now: datetime
+    ) -> TicketHistory:
+        """Onboarding's import (ADR-0032): incidents created in the window, as flat records.
+
+        The records use the shape onboarding stores for any ticket system:
+        ``number``, ``opened_at`` and ``resolved_at`` (UTC, ``%Y-%m-%d
+        %H:%M:%S``), ``priority`` as ``1``-``4`` from the severity mapping,
+        ``cmdb_ci`` the service's name, the summary and description, and
+        ``close_notes`` the resolution with the last comment. JSM has no
+        problems, changes or CMDB here.
+        """
+        since = now - timedelta(days=30 * history_months)
+        local = since.astimezone(self._user_zone()).replace(second=0, microsecond=0)
+        quoted = ", ".join(f'"{p}"' for p in self._projects)
+        types = ", ".join(f'"{t}"' for t in self._types)
+        jql = (
+            f"project in ({quoted}) AND issuetype in ({types}) "
+            f'AND created >= "{local:%Y/%m/%d %H:%M}" ORDER BY created ASC, id ASC'
+        )
+        extra = ["resolutiondate", "resolution", "comment"]
+        records: list[dict[str, str]] = []
+        truncated = False
+        for issue in self._search(jql, extra=extra):
+            if len(records) >= max_incidents:
+                truncated = True
+                break
+            records.append(self._history_record(issue))
+        return TicketHistory(incidents=records, truncated=truncated)
+
+    def _history_record(self, issue: Mapping[str, Any]) -> dict[str, str]:
+        fields: Mapping[str, Any] = issue.get("fields", {}) or {}
+        severity = self._semantics.severity_for(_name(fields.get("priority")))
+        _, service = self._service(fields)
+        comments = (fields.get("comment") or {}).get("comments", []) or []
+        last = adf_text(comments[-1].get("body")) if comments else None
+        resolution = _name(fields.get("resolution"))
+        notes = " ".join(
+            part
+            for part in (f"Resolution: {resolution}." if resolution else "", last or "")
+            if part
+        )
+        out = {
+            "number": str(issue.get("key") or issue["id"]),
+            "opened_at": _flat(fields.get("created")),
+            "resolved_at": _flat(fields.get("resolutiondate")),
+            "priority": severity.value.removeprefix("P") if severity is not None else "",
+            "cmdb_ci": service or "",
+            "short_description": str(fields.get("summary") or ""),
+            "description": adf_text(fields.get("description")) or "",
+            "close_notes": notes[:_NOTES],
+            "state": _name(fields.get("status")) or "",
+        }
+        return {k: v for k, v in out.items() if v}
+
     def ping(self) -> list[str]:
         """``doctor``: problems reaching the site as the account, or reading each project."""
         problems: list[str] = []
@@ -293,12 +355,12 @@ class JiraServiceManagement:
                 self._zone = ZoneInfo("UTC")
         return self._zone
 
-    def _search(self, jql: str) -> Iterator[Mapping[str, Any]]:
+    def _search(self, jql: str, *, extra: Sequence[str] = ()) -> Iterator[Mapping[str, Any]]:
         token: str | None = None
         while True:
             body: dict[str, object] = {
                 "jql": jql,
-                "fields": self._fields().split(","),
+                "fields": [*self._fields().split(","), *extra],
                 "expand": "changelog",
                 "maxResults": _PAGE,
             }

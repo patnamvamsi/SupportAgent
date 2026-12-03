@@ -527,6 +527,12 @@ def render_system(answers: Answers) -> str | None:
             f"    assignment_groups: [{', '.join(q(g) for g in onboard.assignment_groups)}]",
             "    history: 12mo",
         ]
+    elif answers.jira is not None:  # ADR-0032: the Jira projects' incident history
+        out += [
+            "  jira:",
+            f"    projects: [{', '.join(q(p) for p in answers.jira.projects)}]",
+            "    history: 12mo",
+        ]
     if answers.confluence is not None:
         c = answers.confluence
         out += [

@@ -5929,6 +5929,7 @@ class IngestTransports:
     servicenow: httpx.BaseTransport | None = None
     confluence: httpx.BaseTransport | None = None
     github: httpx.BaseTransport | None = None
+    jira: httpx.BaseTransport | None = None
 
 
 def ingest_system(  # noqa: PLR0913 — the config, the manifest, the workspace and the seams
@@ -5969,6 +5970,16 @@ def ingest_system(  # noqa: PLR0913 — the config, the manifest, the workspace 
                 history_months=scope.history_months,
                 max_incidents=max_incidents,
                 now=now,
+            )
+
+    jira_scope = manifest.sources.jira
+    if config is not None and config.jira is not None and jira_scope is not None:
+        connector = _jira_connector(config, transport=transports.jira, max_tries=3)
+        months = jira_scope.history_months
+
+        def history(*, max_incidents: int, now: datetime) -> TicketHistory:
+            return connector.export_history(
+                history_months=months, max_incidents=max_incidents, now=now
             )
 
     def confluence(space: ConfluenceSpace, *, max_pages: int) -> tuple[list[IngestedPage], bool]:
@@ -6018,7 +6029,7 @@ def ingest_system(  # noqa: PLR0913 — the config, the manifest, the workspace 
         redact=redact,
         now=SystemClock().now,
         history=history,
-        history_label="servicenow" if scope is not None else None,
+        history_label="servicenow" if scope is not None else ("jira" if jira_scope else None),
         confluence=confluence,
         git=git,
     )

@@ -61,5 +61,5 @@ ServiceNow is the only ticket connector. Jira Service Management (JSM) is the sy
 - **Worse:**
   - JQL's minute granularity means each poll re-reads up to a minute of changes, which the cursor and dedupe already absorb.
   - Status changes depend on the workflow's transitions.
-  - Onboarding's ticket-history export stays ServiceNow-only for now: a JSM system onboards from its sources and alerts, and its history import is a follow-up.
+  - **Update (2026-12-03): history import delivered.** The system manifest's `sources.jira: {projects, history}` reads the projects' incidents created in the window, in the record shape onboarding stores for any ticket system: priority as `1`–`4` from the severity mapping, the service field's name as the CI, and the resolution with the last comment as close notes. JSM has no problems, changes or CMDB to import.
 - **Not decided here:** Jira Data Center specifics beyond bearer auth, and JSM's Assets (CMDB) beyond a configured service field.
