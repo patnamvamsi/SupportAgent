@@ -36,6 +36,7 @@ The spec in [../spec/ARCHITECTURE.md](../spec/ARCHITECTURE.md) is frozen for the
 | [0030](0030-kms-wrapped-master-key.md) | The master key, wrapped by a cloud KMS (AWS first, extendable) | accepted |
 | [0031](0031-v1-headline-trust.md) | v1.0's headline is a trustworthy agent; the measured value delta moves to 1.x | accepted |
 | [0032](0032-jira-service-management-connector.md) | Jira Service Management as the second ticket connector | accepted |
+| [0033](0033-internal-comms-cadence.md) | Internal comms cadence through the T1 grant path (BL-033) | proposed |
 
 ## Naming
 
