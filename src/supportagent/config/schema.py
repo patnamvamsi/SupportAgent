@@ -308,6 +308,8 @@ class RoutingRow(DomainModel):
 
     rca: Literal["none", "lite"]  # none | lite (v0.1, WP-110) | deep (v0.2)
     comms: str | None = None  # comms plan template id (v0.1)
+    #: ADR-0033: a team update (``templates/comms/plans.yaml`` ``team_updates``) on a cadence.
+    team_updates: str | None = None
 
     @model_validator(mode="after")
     def _match_required(self) -> RoutingRow:

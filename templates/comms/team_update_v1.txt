@@ -1,0 +1,2 @@
+Team update, {{ open_minutes }} min open: {{ service }}, {{ classification }} {{ severity }}, case {{ status }}.
+RCA: {{ rca_outcome }}{{ rca_cause }}. Next update by {{ next_update_eta }}.

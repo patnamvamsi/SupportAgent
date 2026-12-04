@@ -133,6 +133,59 @@ def render(template: str, fields: Mapping[str, str], allowed: Mapping[str, str])
     return _PLACEHOLDER.sub(lambda m: fields[m.group(1)], template)
 
 
+#: ADR-0033: the case facts a team update may show. Each is structured data the
+#: agent recorded (a status, a label, a hypothesis id), never model text.
+TEAM_FIELDS = frozenset(
+    {
+        "status",
+        "severity",
+        "classification",
+        "service",
+        "rca_outcome",
+        "rca_cause",
+        "open_minutes",
+        "next_update_eta",
+    }
+)
+_MIN_CADENCE = 15
+
+
+@dataclass(frozen=True, slots=True)
+class TeamUpdateSpec:
+    """ADR-0033: a team update on a cadence, a work note per slot under the work-note grant.
+
+    Not a plan: nothing is approved once to cover later sends. Each update is
+    proposed through the gate, so the service's ``work_note`` setup grant (or,
+    without one, a person) decides it.
+    """
+
+    template_id: str
+    cadence_minutes: int
+    fields: frozenset[str]
+
+    def __post_init__(self) -> None:
+        if self.cadence_minutes < _MIN_CADENCE:
+            raise DomainValidationError(  # noqa: TRY003
+                f"a team update's cadence is at least {_MIN_CADENCE} minutes"
+            )
+        unknown = sorted(self.fields - TEAM_FIELDS)
+        if unknown:
+            raise DomainValidationError(  # noqa: TRY003
+                f"team update fields come from the case: {sorted(TEAM_FIELDS)}; not {unknown}"
+            )
+
+    @property
+    def allowed(self) -> dict[str, str]:
+        return dict.fromkeys(self.fields, "case")
+
+
+def team_update_due(now: datetime, opened: datetime, cadence_minutes: int) -> int | None:
+    """The slot due now: one per full cadence since the case opened; ``None`` before the first."""
+    elapsed = (now - opened).total_seconds()
+    slot = int(elapsed // (cadence_minutes * 60))
+    return slot if slot >= 1 else None
+
+
 def interval_slot(now: datetime, approved_at: datetime, cadence_minutes: int) -> int:
     """01 §7.12: ``floor((now - approved_at) / cadence)``; the first update is slot 0."""
     elapsed = (now - approved_at).total_seconds()
