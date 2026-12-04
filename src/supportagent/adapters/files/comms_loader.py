@@ -8,11 +8,11 @@ placeholders are all allowed fields.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from supportagent.adapters.files._yaml import load_yaml_file
-from supportagent.domain.comms import AllowedField, PlanSpec, check_template
+from supportagent.domain.comms import AllowedField, PlanSpec, TeamUpdateSpec, check_template
 from supportagent.domain.errors import ConfigError, DomainValidationError
 
 
@@ -20,6 +20,8 @@ from supportagent.domain.errors import ConfigError, DomainValidationError
 class CommsCatalog:
     plans: dict[str, PlanSpec]
     templates: dict[str, str]
+    #: ADR-0033: team updates a routing row's ``team_updates:`` names.
+    team_updates: dict[str, TeamUpdateSpec] = field(default_factory=dict)
 
 
 def load_comms_catalog(directory: Path) -> CommsCatalog:
@@ -55,7 +57,40 @@ def load_comms_catalog(directory: Path) -> CommsCatalog:
             raise ConfigError(f"{where}: {exc}") from exc  # noqa: TRY003
         plans[str(plan_id)] = spec
         templates[spec.template_id] = text
-    return CommsCatalog(plans=plans, templates=templates)
+    team = _team_updates(directory, data.get("team_updates", {}), templates)
+    return CommsCatalog(plans=plans, templates=templates, team_updates=team)
+
+
+def _team_updates(
+    directory: Path, raw: object, templates: dict[str, str]
+) -> dict[str, TeamUpdateSpec]:
+    """ADR-0033: ``team_updates:`` entries, each a template over case fields and a cadence."""
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{directory}/plans.yaml: 'team_updates' must be a mapping")  # noqa: TRY003
+    out: dict[str, TeamUpdateSpec] = {}
+    for name, body in raw.items():
+        where = f"{directory}/plans.yaml: team_updates.{name}"
+        try:
+            spec = TeamUpdateSpec(
+                template_id=str(body["template_id"]),
+                cadence_minutes=int(body["cadence_minutes"]),
+                fields=frozenset(str(f) for f in body.get("fields", [])),
+            )
+        except (KeyError, TypeError, AttributeError, ValueError) as exc:
+            raise ConfigError(f"{where}: missing or malformed {exc}") from exc  # noqa: TRY003
+        except DomainValidationError as exc:
+            raise ConfigError(f"{where}: {exc}") from exc  # noqa: TRY003
+        path = directory / f"{spec.template_id}.txt"
+        try:
+            text = path.read_text(encoding="utf-8")
+            check_template(text, spec.allowed)
+        except OSError as exc:
+            raise ConfigError(f"{where}: template {path} unreadable: {exc}") from exc  # noqa: TRY003
+        except DomainValidationError as exc:
+            raise ConfigError(f"{where}: {exc}") from exc  # noqa: TRY003
+        out[str(name)] = spec
+        templates[spec.template_id] = text
+    return out
 
 
 __all__ = ["CommsCatalog", "load_comms_catalog"]

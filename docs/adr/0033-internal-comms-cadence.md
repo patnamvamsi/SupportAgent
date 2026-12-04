@@ -1,9 +1,9 @@
 # 0033. Internal comms cadence: team updates through the T1 grant path
 
-- **Status:** proposed (2026-12-04), for the maintainer's decision
+- **Status:** accepted (2026-12-04, the maintainer chose option B)
 - **Date:** 2026-12-04
 - **Backlog:** BL-033
-- **Spec sections changed (when accepted):** ARCH §6.3 (internal plans), tech-spec 02 §1 (route `comms` for internal templates), `domain/comms.py` (`PlanSpec` accepts `internal`)
+- **Spec sections changed:** tech-spec 02 §1 (a route's `team_updates`) and §7 (the `comms.team_updates` job); `templates/comms/plans.yaml` (`team_updates:`)
 - **Builds on:** ARCH §6.2 (the three authorization paths INV-01 enforces), §6.3 (plans are approved proposals, sends are outbox rows), ADR-0014 part 2 (conditioned grants), BL-053 (approval-only connectors)
 
 ## Context
@@ -33,13 +33,20 @@ INV-01 ("no external write without an approved authorization") is enforced by th
 **C. Approve each update.** No plan and no grant: each update is a proposal a person approves.
 - No safety change, but this is the approval-fatigue trap §6.3 exists to avoid. It stays the fallback on approval-only connectors.
 
-## Proposal
+## Decision
 
-**B.**
-- A route's `comms` may name an **internal template**, with a cadence and allowlisted fields.
-- The cadence job (`comms.cadence`) proposes one `work_note` per slot through the gate. Its idempotency key is `plan-less|case|template|slot`, so a re-run in the same slot sends nothing.
-- It stops when the case resolves, is taken over, or its grant is revoked.
-- `PlanSpec` keeps refusing `audience: internal`. Internal updates never become plans, so path 3 stays customer-only.
+**B**, as follows.
+- **Config.** `templates/comms/plans.yaml` gains `team_updates:`, each a template, a cadence (15 minutes or more) and its fields. A route names one with `team_updates:`, next to `comms:`, and an unknown name fails at startup.
+- **Fields.** Case facts only: `service`, `classification`, `severity`, `status`, `rca_outcome`, `rca_cause` (the hypothesis id of the supported step), `open_minutes`, `next_update_eta`. They are checked against the template at load, as plan fields are. No model text.
+- **The job.** `comms.team_updates`, every 60 s in assisted mode:
+  - for each open case on such a route, a slot is due after each full cadence since the case opened;
+  - only the latest due slot is proposed, so a worker that was down doesn't send a backlog;
+  - each slot is proposed once: the proposal's payload carries `team_update: <name>:<slot>`, and a slot already proposed is skipped, whatever became of it.
+- **The gate decides.** A `work_note` at the service's T1 scope, so:
+  - the service's `work_note` grant covers it;
+  - without one, a revoked one, or on an approval-only connector (BL-053), it waits for a person;
+  - a resolved case, or one a person took over (`human_owned`), gets none.
+- **Plans don't change.** `PlanSpec` keeps refusing `audience: internal`, and path 3 stays customer-only.
 
 ## Consequences
 
@@ -48,8 +55,10 @@ INV-01 ("no external write without an approved authorization") is enforced by th
   - Internal cadence depends on the service's `work_note` setup grant: a service without it gets no internal updates, only proposals a person approves.
   - The audit report shows each update as a grant-authorized work note, not as a plan.
 - **If A is chosen instead:** a migration recreating the trigger on both engines, INV-01's tests extended to the internal plan path, and ARCH §6.2 restating path 3.
-- **Tests (B):**
-  - `test_internal_cadence_uses_the_work_note_grant`;
+- **Tests** (`tests/invariants/test_team_updates.py`, against the real gate and trigger):
+  - `test_internal_cadence_uses_the_work_note_grant`: one update per slot under the grant, none before the first, the RCA cause in the text;
   - `test_internal_cadence_stops_on_takeover_and_revocation`;
   - `test_internal_cadence_waits_for_a_person_on_an_approval_only_connector`;
-  - `test_plan_path_stays_customer_only` (the trigger refuses a plan-authorized work note).
+  - `test_resolved_cases_and_unrouted_cases_get_none`;
+  - `test_plan_path_stays_customer_only`: the trigger refuses a plan-authorized work note;
+  - the slot arithmetic and the load checks.

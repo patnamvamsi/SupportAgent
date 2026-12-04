@@ -83,6 +83,7 @@ routing:                             # rows reference taxonomy labels; doctor va
     actions: [work_note]             # ActionKind names only
     rca: none                        # none | lite (v0.1: runbooks/, budgets in rca:) | deep (v0.2)
     comms: null                      # comms plan template id (v0.1)
+    team_updates: null               # ADR-0033: a team update (templates/comms/plans.yaml), e.g. team-hourly
 default: {id: generic, actions: [work_note], rca: none}
 proposals:
   ttl_hours: 24

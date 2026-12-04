@@ -254,6 +254,7 @@ from supportagent.app.shadow import ShadowInbound, ShadowRunner, import_history
 from supportagent.app.spend import SpendBreaker
 from supportagent.app.stats import StatsService
 from supportagent.app.sync import SyncService
+from supportagent.app.team_updates import TeamUpdateJob
 from supportagent.app.tool_review import ToolReviews, ToolView, run_evals
 from supportagent.app.tools import ToolRegistry
 from supportagent.app.trace_answer import TraceAnswer, TraceExplainer
@@ -407,6 +408,8 @@ from supportagent.entrypoints.worker.jobs import (
     RUNBOOK_ADVANCE_LEASE,
     RUNBOOK_MINE_INTERVAL_S,
     RUNBOOK_MINE_LEASE,
+    TEAM_UPDATES_INTERVAL_S,
+    TEAM_UPDATES_LEASE,
     WEBHOOKS_DRAIN_INTERVAL_S,
     WEBHOOKS_DRAIN_LEASE,
     AutopilotJob,
@@ -423,6 +426,7 @@ from supportagent.entrypoints.worker.jobs import (
     runbook_mine,
     sync_poll,
     sync_poll_lease,
+    team_updates,
     webhooks_drain,
 )
 from supportagent.entrypoints.worker.jobs import onboard_verify as onboard_verify_job
@@ -1051,6 +1055,38 @@ def _comms(config: AppConfig) -> CommsCatalog:
             f"(known: {', '.join(sorted(catalog.plans)) or 'none'})"
         )
     return catalog
+
+
+def build_team_update_job(
+    config: AppConfig, *, engine: Engine, clock: Clock, ids: IdGenerator, master_key: bytes
+) -> TeamUpdateJob:
+    """``comms.team_updates`` (ADR-0033): a work note per slot through the gate."""
+    catalog = _comms(config)
+    rows = [*config.routing, *([config.default] if config.default else [])]
+    unknown = sorted({r.team_updates for r in rows if r.team_updates} - set(catalog.team_updates))
+    if unknown:
+        raise ConfigError(  # noqa: TRY003
+            f"routing names unknown team update(s): {', '.join(unknown)} "
+            f"(known: {', '.join(sorted(catalog.team_updates)) or 'none'})"
+        )
+    uow = SqlUnitOfWork(engine)
+    gate = GateService(
+        approval_only=approval_only(config),
+        uow=uow, clock=clock, ids=ids, events=_event_sink(uow, master_key, clock),
+        catalog=_catalog_view(config, engine, clock),
+        ttl=timedelta(hours=config.proposals.ttl_hours),
+        outbox=OutboxWriter(uow=uow, repo=OutboxRepo(uow), ids=ids),
+    )  # fmt: skip
+    return TeamUpdateJob(
+        uow=uow,
+        gate=gate,
+        clock=clock,
+        tenant_id=config.tenant.id,
+        routes={r.id: r.team_updates for r in rows if r.team_updates},
+        specs=catalog.team_updates,
+        templates=catalog.templates,
+        ticket_system=ticket_system(config),
+    )
 
 
 def build_cadence_job(  # noqa: PLR0913 — config plus the injectable ports
@@ -1918,6 +1954,14 @@ def _assisted_jobs(  # noqa: PLR0913 — the worker's shared ports
             run=lambda: comms_cadence(
                 run=lambda: len(cadence.run(clock.now())), lease=lease, owner=owner
             ),
+        )
+    )
+    team = build_team_update_job(config, engine=engine, clock=clock, ids=ids, master_key=key)
+    jobs.append(
+        ScheduledJob(
+            name=TEAM_UPDATES_LEASE,
+            interval_s=float(TEAM_UPDATES_INTERVAL_S),
+            run=lambda: team_updates(run=team.run_once, lease=lease, owner=owner),
         )
     )
     return jobs

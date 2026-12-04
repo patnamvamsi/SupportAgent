@@ -16,3 +16,14 @@ plans:
       state: record_state
       priority: record_state
       next_update_eta: schedule
+
+# ADR-0033: team updates on a cadence. Not plans: each update is a work note
+# proposed through the gate, so the service's work_note setup grant (or a
+# person) decides it. Fields come from the case only: status, severity,
+# classification, service, rca_outcome, rca_cause (a hypothesis id),
+# open_minutes, next_update_eta.
+team_updates:
+  team-hourly:
+    template_id: team_update_v1
+    cadence_minutes: 60
+    fields: [service, classification, severity, status, rca_outcome, rca_cause, open_minutes, next_update_eta]

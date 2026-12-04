@@ -192,6 +192,16 @@ def comms_cadence(*, run: Callable[[], int], lease: Lease, owner: str) -> JobRes
     return _leased(COMMS_CADENCE_LEASE, run, lease, owner, ttl_s=300)
 
 
+#: ADR-0033: a team update per due slot, through the gate (assisted mode).
+TEAM_UPDATES_LEASE = "comms.team_updates"
+TEAM_UPDATES_INTERVAL_S = 60
+
+
+def team_updates(*, run: Callable[[], int], lease: Lease, owner: str) -> JobResult:
+    """Propose each open case's due team update as a work note (ADR-0033)."""
+    return _leased(TEAM_UPDATES_LEASE, run, lease, owner, ttl_s=300)
+
+
 #: ADR-0027 (WP-217): follow each proposed recovery step, verify it, propose the next.
 RUNBOOK_ADVANCE_LEASE = "runbook.advance"
 RUNBOOK_ADVANCE_INTERVAL_S = 30
