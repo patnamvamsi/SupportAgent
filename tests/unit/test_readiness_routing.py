@@ -84,7 +84,8 @@ def test_rca_never_lets_a_claim_for_an_unproven_cause_be_sent() -> None:
     unproven = run(ReadinessPolicy(frozenset(), frozenset({"recent_change_push"})))
     assert unproven.outcome == "SUPPORTED"  # the evidence still says so, for a person
     assert unproven.claims and all(NOT_READY_TAG in c.tags for c in unproven.claims)
-    assert not any(c.sendable for c in unproven.claims) and unproven.sop_steps == []
+    assert not any(c.sendable for c in unproven.claims)
+    assert proven.sop_proven and not unproven.sop_proven  # ADR-0034: no auto grant applies
 
 
 def test_the_store_keeps_the_last_report_per_tenant(db: Any, clock: Any) -> None:

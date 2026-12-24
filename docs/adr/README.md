@@ -37,6 +37,7 @@ The spec in [../spec/ARCHITECTURE.md](../spec/ARCHITECTURE.md) is frozen for the
 | [0031](0031-v1-headline-trust.md) | v1.0's headline is a trustworthy agent; the measured value delta moves to 1.x | accepted |
 | [0032](0032-jira-service-management-connector.md) | Jira Service Management as the second ticket connector | accepted |
 | [0033](0033-internal-comms-cadence.md) | Internal comms cadence through the T1 grant path (BL-033) | accepted |
+| [0034](0034-propose-on-evidence-act-on-proof.md) | Propose a reviewed SOP's steps on a tool-supported cause; act unattended only on proof; no-answer incidents not measured | accepted |
 
 ## Naming
 

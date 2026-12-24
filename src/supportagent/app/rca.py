@@ -186,6 +186,9 @@ class RcaArtifact:
     guidance: list[dict[str, object]] = field(default_factory=list)
     #: ADR-0014: SOP steps that apply to the SUPPORTED cause (proposed by the job).
     sop_steps: list[SopMatch] = field(default_factory=list)
+    #: ADR-0034: the supported cause is proven by readiness, so an SOP auto grant may
+    #: cover its steps; otherwise each waits for a person.
+    sop_proven: bool = False
     #: WP-216: the errors the component logged, placed in its code.
     code: CodeFindings | None = None
 
@@ -227,6 +230,7 @@ class RcaArtifact:
             "budget": self.budget,
             "guidance": self.guidance,
             "sop_steps": [m.ref() for m in self.sop_steps],
+            "sop_proven": self.sop_proven,
             "code": self.code.as_dict() if self.code is not None else None,
         }
 
@@ -487,13 +491,15 @@ class RcaService:
             ),
             budget=_spent(budget),
             guidance=_guidance_refs(hits, suggested),
+            # ADR-0034: a tool-supported cause and a reviewed SOP are enough to propose a
+            # step a person approves; acting unattended waits for proof (``_proven``).
             sop_steps=(
                 self._sop_steps(case, kb, supported)
-                if reduction.outcome == "SUPPORTED"
-                and supported is not None
-                and (self._readiness is None or self._readiness.proven(supported))
+                if reduction.outcome == "SUPPORTED" and supported is not None
                 else []
             ),
+            sop_proven=supported is not None
+            and (self._readiness is None or self._readiness.proven(supported)),
             code=code,
         )
         self._decision(trace, case, artifact.outcome, artifact.reason)
@@ -1064,7 +1070,12 @@ class RcaJob:
                 continue
             payload = {**spec.payload, "rca_artifact": artifact_id}
             proposal = self._gate.submit(
-                case.id, spec.model_copy(update={"payload": payload}), trace, evidence=evidence
+                case.id,
+                spec.model_copy(update={"payload": payload}),
+                trace,
+                # ADR-0034: an SOP auto grant covers a step only for a proven cause; until
+                # then the gate gets no evidence, so the step waits for a person.
+                evidence=evidence if artifact.sop_proven else None,
             )
             if not isinstance(proposal, Proposal):
                 continue

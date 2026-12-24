@@ -249,8 +249,14 @@ def test_recovery_steps_are_recorded_with_the_outcome(
     assert '<option value="payments" selected>' in page, "the observed step is pre-filled"
 
     base = {"classification": "runtime/down", "severity": "P1", "cause": "right"}
-    unknown = _post(http, "case_r", **base, step_kind_0="service_stop", step_target_0="nope",
-                    confirmed_by="alert_resolved")  # fmt: skip
+    unknown = _post(
+        http,
+        "case_r",
+        **base,
+        step_kind_0="service_stop",
+        step_target_0="nope",
+        confirmed_by="alert_resolved",
+    )
     assert unknown.status_code != 303 and "isn&#39;t a catalog service" in unknown.text
     unconfirmed = _post(
         http, "case_r", **base, step_kind_0="service_stop", step_target_0="payments"
@@ -259,11 +265,16 @@ def test_recovery_steps_are_recorded_with_the_outcome(
     assert _status(db, "case_r") == "triaged"
 
     done = _post(
-        http, "case_r", **base,
-        step_kind_0="service_stop", step_target_0="payments",
-        step_kind_1="service_restart", step_target_1="payments", step_observed_1="1",
+        http,
+        "case_r",
+        **base,
+        step_kind_0="service_stop",
+        step_target_0="payments",
+        step_kind_1="service_restart",
+        step_target_1="payments",
+        step_observed_1="1",
         confirmed_by="alert_resolved",
-    )  # fmt: skip
+    )
     assert done.status_code == 303, done.text[:300]
     assert _feedback(db, "case_r")["recovery"] == {
         "steps": [
@@ -291,8 +302,14 @@ def test_observed_starts_inside_the_case_window_only() -> None:
 
 def test_a_check_must_be_one_of_the_case_packs() -> None:
     def pick(**kw: Any) -> Recovery:
-        return recovery_from(["service_restart"], ["feed"], set(), services={"feed"},
-                             checks={"compose_stalled"}, **kw)  # fmt: skip
+        return recovery_from(
+            ["service_restart"],
+            ["feed"],
+            set(),
+            services={"feed"},
+            checks={"compose_stalled"},
+            **kw,
+        )
 
     assert pick(confirmed_by="check", check="compose_stalled").check == "compose_stalled"
     with pytest.raises(ValueError, match="isn't a check"):
@@ -341,6 +358,29 @@ def test_a_label_routes_once_enough_outcomes_confirm_it() -> None:
     _, ready = _assess([_outcome(n) for n in range(16)])
     assert ready.status == "ready", ready.reasons
     assert ready.routed == 16 and ready.share == 1.0
+
+
+def test_an_incident_the_model_gave_no_answer_on_is_not_measured() -> None:
+    """ADR-0034: no answer means no RCA ran, so it counts neither for nor against."""
+    silent = [
+        _outcome(
+            n, predicted=None, reason="llm-failure", verdict=None, supported=None, cause="wrong"
+        )
+        for n in range(16, 20)
+    ]
+    _, cls = _assess([_outcome(n) for n in range(16)] + silent)
+    assert cls.status == "ready", cls.reasons
+    assert (cls.scenarios, cls.correct) == (16, 16)
+    assert cls.no_answer == ("case_16", "case_17", "case_18", "case_19")
+    assert cls.share == 1.0, "the share is of the measured incidents"
+
+    # Every outcome without an answer: no class yet, rather than a class of failures.
+    assert (
+        assess_alert_outcomes(
+            silent, ReadinessGates(), calibration=_assess([_outcome(0)])[0], min_score=0.8
+        )
+        == []
+    )
 
 
 def test_a_cause_the_person_rejected_is_a_false_cause() -> None:
