@@ -59,7 +59,6 @@
 
   // --- the scene ---------------------------------------------------------------------
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(42, 1, 1, 6000);
   const home = new THREE.Vector3(0, 260, 620);
@@ -860,7 +859,17 @@
   let needs = true;
   function resize() {
     const w = view.clientWidth, h = view.clientHeight;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));  // zoom changes it too
     renderer.setSize(w, h, false);
+    // WebGL lets a browser give the canvas a smaller drawing buffer than it asked for. Drawing
+    // into the size asked for would show only the buffer's corner, stretched and off centre,
+    // so draw into what the browser gave.
+    const gl = renderer.getContext();
+    const short = Math.min(gl.drawingBufferWidth / canvas.width, gl.drawingBufferHeight / canvas.height);
+    if (short < 1) {
+      renderer.setPixelRatio(renderer.getPixelRatio() * short);
+      renderer.setSize(w, h, false);
+    }
     camera.aspect = w / Math.max(h, 1);
     camera.updateProjectionMatrix();
     needs = true;
