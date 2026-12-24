@@ -40,6 +40,7 @@ from supportagent.domain.events import EventKind
 from supportagent.domain.model.catalog import Catalog
 from supportagent.domain.model.runbook import RcaBudget
 from supportagent.domain.rbac import RoleGrant
+from supportagent.domain.readiness import ReadinessPolicy
 from supportagent.domain.roles import Role
 from supportagent.domain.slots import SlotName
 from tests.integration.test_sop_requests_db import _SOP, _docs
@@ -67,8 +68,14 @@ class _World:
     uow: SqlUnitOfWork
 
 
-def _world(
-    db: Engine, master_key: bytes, clock: Any, ids: Any, *, verdict: str = "supports"
+def _world(  # noqa: PLR0913 — the ports, the verdict and the readiness policy
+    db: Engine,
+    master_key: bytes,
+    clock: Any,
+    ids: Any,
+    *,
+    verdict: str = "supports",
+    readiness: ReadinessPolicy | None = None,
 ) -> _World:
     uow = SqlUnitOfWork(db)
     aead = Aead(master_key=master_key, keys=SqlKeyStore(uow), clock=clock)
@@ -86,6 +93,7 @@ def _world(
         prior={},
         docs=_docs(),
         doc_policy=DocPolicy(),
+        readiness=readiness,
     )
     writer = OutboxWriter(uow=uow, repo=OutboxRepo(uow), ids=ids)
     gate = GateService(
@@ -226,6 +234,28 @@ def test_conditions_hold_so_the_step_is_sent_on_the_grant(
         ).scalar_one()
     payload = json.loads(raw)
     assert payload["revert"] == "retraction_note" and payload["rca_artifact"].startswith("rca")
+
+
+def test_an_unproven_cause_is_proposed_but_never_sent_on_the_grant(
+    db: Engine, master_key: bytes, clock: Any, ids: Any
+) -> None:
+    """ADR-0034: a supported cause and a reviewed SOP are enough to propose the step;
+    an auto grant covers it only once readiness has proven the cause."""
+    _seed(db)
+    _grant(db, _conditions("recent_change_push", services=("payroll-api",)))
+    unproven = ReadinessPolicy(frozenset(), frozenset({"recent_change_push"}))
+    w = _world(db, master_key, clock, ids, readiness=unproven)
+
+    assert w.job.run_once() == 1
+
+    _, status = _sop_proposal(db)
+    assert status == "pending_approval", "a person decides until the cause is proven"
+    assert _sends(db) == []
+    with db.connect() as conn:
+        raw = conn.execute(text("SELECT artifact_json FROM rca_artifacts")).scalar_one()
+    artifact = json.loads(raw)
+    assert [s["step"] for s in artifact["sop_steps"]] == ["roll-back"]
+    assert artifact["sop_proven"] is False
 
 
 def test_a_check_that_could_not_be_evaluated_never_sends_on_the_grant(

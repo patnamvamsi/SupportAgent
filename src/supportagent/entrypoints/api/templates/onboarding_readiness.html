@@ -24,6 +24,7 @@
   {% if c.shadow %}<p>The pipeline, in shadow, routed <strong>{{ c.routed }} of {{ c.shadow | length }}</strong> of its past incidents.</p>{% endif %}
   {% if c.reasons %}<ul class="reasons">{% for r in c.reasons %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
   {% if c.false_causes %}<p class="bad">Wrong cause: {% for f in c.false_causes %}<code>{{ f[0] }}</code> claimed <code>{{ f[1] }}</code>{% if not loop.last %}; {% endif %}{% endfor %}.</p>{% endif %}
+  {% if c.no_answer %}<p class="muted">{{ c.no_answer | length }} incident{{ "s" if c.no_answer | length != 1 }} not measured: the agent's model gave no answer, so no RCA ran: {{ c.no_answer | join(", ") }}.</p>{% endif %}
   {% if c.no_evidence %}<p class="muted">{{ c.no_evidence | length }} incident{{ "s" if c.no_evidence | length != 1 }} had no evidence captured, so {{ "they weren't" if c.no_evidence | length != 1 else "it wasn't" }} replayed: {{ c.no_evidence | join(", ") }}.</p>{% endif %}
   {% if c.outcomes %}
   <details><summary>Each incident</summary>

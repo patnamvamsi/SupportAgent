@@ -109,6 +109,9 @@ class ClassReadiness:
     #: The lab baseline compares this: it guards what the lab proves, while
     #: ``status`` says whether the pipeline would route the class too.
     lab_status: Status | None = None
+    #: ADR-0034: alerts-only incidents the agent's model gave no answer on (``llm-failure``):
+    #: not measured, so they count neither for nor against the class.
+    no_answer: tuple[str, ...] = ()
 
     @property
     def top1(self) -> float | None:
@@ -224,6 +227,7 @@ class ReadinessReport:
                     "false_causes": [list(f) for f in c.false_causes],
                     "no_evidence": list(c.no_evidence),
                     "unreplayed": [list(u) for u in c.unreplayed],
+                    "no_answer": list(c.no_answer),
                     "outcomes": [
                         {"incident": n, "supported": s, "passed": ok} for n, s, ok in c.outcomes
                     ],
@@ -698,6 +702,8 @@ _DECIDED_BEFORE_SCORING = frozenset(
     {"unresolved-service", "no-paging-integration", "llm-failure", "storm-member"}
 )
 _CAPPED = ("P1", "P2")
+#: ADR-0034: triage got no answer from the model, so it never reached an RCA.
+_NO_ANSWER = frozenset({"llm-failure"})
 
 
 def alert_observations(
@@ -741,8 +747,14 @@ def assess_alert_outcomes(
     by_label: dict[str, list[AlertOutcome]] = {}
     for o in outcomes:
         by_label.setdefault(o.label, []).append(o)
+    # ADR-0034: where the model gave no answer, the agent wasn't measured: no RCA ran.
+    measured_total = sum(o.reason not in _NO_ANSWER for o in outcomes)
     out: list[ClassReadiness] = []
-    for label, members in sorted(by_label.items()):
+    for label, every in sorted(by_label.items()):
+        members = [o for o in every if o.reason not in _NO_ANSWER]
+        no_answer = tuple(o.case_id for o in every if o.reason in _NO_ANSWER)
+        if not members:
+            continue  # nothing measured yet; the stats page still counts the failures
         confirmed = Counter(o.supported for o in members if o.cause == "right" and o.supported)
         hypothesis = confirmed.most_common(1)[0][0] if confirmed else None
         false = tuple(
@@ -763,7 +775,7 @@ def assess_alert_outcomes(
             hypothesis,
             label,
             hypothesis,
-            round(len(members) / len(outcomes), 3),
+            round(len(members) / measured_total, 3),
             sum(o.severity == "P1" for o in members),
             status,
             tuple(reasons),
@@ -774,6 +786,7 @@ def assess_alert_outcomes(
             proven_live=tuple(o.case_id for o in members),
             shadow=tuple(redecide(o, calibration, min_score) for o in members),
             lab_status=status,
+            no_answer=no_answer,
         )
         # Shadow's gate, and what calibration still waits for, even before the rest holds.
         why = _shadow_failure(cls, gates, calibration, min_score)
