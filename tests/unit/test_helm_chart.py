@@ -70,7 +70,7 @@ def test_helm_template_renders() -> None:
     assert [c["name"] for c in pod["initContainers"]] == ["migrate"], "migrate before it starts"
     assert pod["initContainers"][0]["args"] == ["migrate", "--config", "supportagent.yaml"]
     (app,) = pod["containers"]
-    assert app["image"] == "ghcr.io/patnamvamsi/supportagent:0.2.0"
+    assert app["image"] == "ghcr.io/patnamvamsi/supportagent:1.0.0"
     assert app["readinessProbe"]["httpGet"]["path"] == "/readyz"
     assert app["envFrom"] == [{"secretRef": {"name": "sa-env"}}]
     assert pod["securityContext"]["runAsUser"] == 10001
